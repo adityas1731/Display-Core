@@ -1,0 +1,14 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DisplayCore.Application\DisplayCore.Application.csproj" />
+    <ProjectReference Include="..\DisplayCore.Core\DisplayCore.Core.csproj" />
+  </ItemGroup>
+
+</Project>
