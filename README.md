@@ -24,4 +24,4 @@ dotnet run --project src/DisplayCore.App/DisplayCore.App.csproj
 
 In Visual Studio, open `DisplayCore.sln` and select `DisplayCore.App` as the startup project. See [display discovery notes](docs/display-discovery.md) for API choices and current limitations.
 
-See [display identity notes](docs/display-identity.md) for matching confidence, ambiguity and registry safety. State is stored at `%LOCALAPPDATA%\DisplayCore\displays.json`; no wallpaper or profile management is implemented yet.
+See [display identity notes](docs/display-identity.md) for matching confidence, ambiguity and registry safety. Display identities and per-display wallpaper assignments are stored separately under `%LOCALAPPDATA%\DisplayCore`; see [wallpaper persistence notes](docs/wallpaper-persistence.md). Display profiles are not implemented yet.

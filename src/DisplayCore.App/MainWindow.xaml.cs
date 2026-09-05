@@ -50,9 +50,14 @@ public sealed partial class MainWindow : Window
                 StatusText.Text = "Discovering active displays…";
                 var snapshot = await _discovery.RefreshAsync(_lifetime.Token);
                 if (_closed) return;
+                var verticalOffset = DisplayScroll.VerticalOffset;
+                var expanded = DisplayCards.Children.OfType<Border>().Select(b => b.Child).OfType<StackPanel>()
+                    .SelectMany(p => p.Children.OfType<Expander>()).Where(e => e.IsExpanded).Select(e => e.Tag).ToHashSet();
                 DisplayCards.Children.Clear();
                 foreach (var entry in snapshot.Displays.OrderByDescending(e => e.Display.IsPrimary).ThenBy(e => e.Display.Position.X))
-                    DisplayCards.Children.Add(CreateCard(entry));
+                    DisplayCards.Children.Add(CreateCard(entry, expanded.Contains(CardKey(entry))));
+                DisplayScroll.UpdateLayout();
+                DisplayScroll.ChangeView(null, verticalOffset, null, disableAnimation: true);
                 var count = snapshot.Displays.Count;
                 StatusText.Text = count == 0 ? "No active displays found." : $"{count} active {(count == 1 ? "display" : "displays")} connected";
                 UpdatedText.Text = $"Updated {snapshot.CapturedAt:HH:mm:ss} · Refresh #{++_refreshCount}";
@@ -82,7 +87,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static Border CreateCard(DisplayEntry entry)
+    private static string CardKey(DisplayEntry entry) => entry.Identity?.Id?.ToString() ?? entry.Display.DeviceIdentity ?? entry.Display.EnumerationId.ToString();
+
+    private static Border CreateCard(DisplayEntry entry, bool expanded)
     {
         var display = entry.Display;
         var panel = new StackPanel { Spacing = 6 };
@@ -110,6 +117,7 @@ public sealed partial class MainWindow : Window
             details.Children.Add(new TextBlock { Text = $"{field.Name}: {field.Value}", TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
         var expander = new Expander
         {
+            Tag = CardKey(entry), IsExpanded = expanded,
             Header = $"Diagnostics · Position ({display.Position.X}, {display.Position.Y})",
             Content = details, HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch

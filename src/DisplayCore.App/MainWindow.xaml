@@ -23,7 +23,7 @@
             </StackPanel>
         </Grid>
         <InfoBar x:Name="MessageBar" Grid.Row="2" IsOpen="False" IsClosable="False" />
-        <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer x:Name="DisplayScroll" Grid.Row="3" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
             <StackPanel x:Name="DisplayCards" Spacing="12" />
         </ScrollViewer>
     </Grid>

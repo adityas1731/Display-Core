@@ -9,6 +9,7 @@ public sealed record DisplayEntry(DetectedDisplay Display, IReadOnlyList<Diagnos
     public DisplayIdentityEvidence IdentityEvidence { get; init; } = new();
     public DisplayConnectionEvidence? ConnectionEvidence { get; init; }
     public DisplayIdentityResolution? Identity { get; init; }
+    public DisplayCore.Application.Wallpapers.KnownWallpaperState? Wallpaper { get; init; }
 }
 public sealed record KnownDisplayState(KnownDisplay Display, bool IsAvailable);
 public sealed record DisplaySnapshot(DateTimeOffset CapturedAt, IReadOnlyList<DisplayEntry> Displays, IReadOnlyList<string> Warnings)

@@ -1,7 +1,10 @@
+using System.Text.Json;
 using Microsoft.UI.Xaml;
 using DisplayCore.Application.Displays;
 using DisplayCore.Platform.Windows.Displays;
 using DisplayCore.Platform.Windows.Persistence;
+using DisplayCore.Platform.Windows.Wallpapers;
+using DisplayCore.Application.Wallpapers;
 
 namespace DisplayCore.App;
 
@@ -31,7 +34,10 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
         var provider = new IdentityDisplayProvider(new WindowsDisplayProvider(),
             new JsonDisplayRegistryStore(JsonDisplayRegistryStore.DefaultPath));
-        window.StartDiscovery(new DisplayDiscoveryService(provider, changes), notificationWarning);
+        var decisionSink = CreateDecisionSink();
+        var wallpaperProvider = new WallpaperReconciliationService(provider, new WindowsWallpaperProvider(),
+            new JsonWallpaperStore(JsonWallpaperStore.DefaultPath), decisions: decisionSink);
+        window.StartDiscovery(new DisplayDiscoveryService(wallpaperProvider, new WallpaperRefreshSource(changes, decisionSink)), notificationWarning);
         _window.Activate();
     }
 
@@ -39,5 +45,26 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         public event EventHandler? Changed { add { } remove { } }
         public void Dispose() { }
+    }
+
+    private static IWallpaperDecisionSink? CreateDecisionSink()
+    {
+        var path = Environment.GetEnvironmentVariable("DISPLAYCORE_WALLPAPER_TRACE");
+        return string.IsNullOrWhiteSpace(path) ? null : new JsonLineDecisionSink(Path.GetFullPath(path));
+    }
+
+    private sealed class JsonLineDecisionSink : IWallpaperDecisionSink
+    {
+        private readonly string _path;
+        private readonly object _gate = new();
+        public JsonLineDecisionSink(string path)
+        {
+            _path = path;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        }
+        public void Write(WallpaperDecision decision)
+        {
+            lock (_gate) File.AppendAllText(_path, JsonSerializer.Serialize(decision) + Environment.NewLine);
+        }
     }
 }
