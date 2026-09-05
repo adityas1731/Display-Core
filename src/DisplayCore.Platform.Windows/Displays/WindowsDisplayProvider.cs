@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using DisplayCore.Application.Displays;
+using DisplayCore.Core.Displays;
 
 namespace DisplayCore.Platform.Windows.Displays;
 
@@ -88,7 +89,16 @@ public sealed class WindowsDisplayProvider : IDisplayProvider
                     new("Source / target mode index (raw)", $"0x{path.Source.ModeIndex:X8} / 0x{path.Target.ModeIndex:X8}"),
                     new("Scaling / scan line ordering (raw)", $"{path.Target.Scaling} / {path.Target.ScanLineOrdering}")
                 };
-                entries.Add(new(display, diagnostics.AsReadOnly()));
+                var identity = WindowsIdentityEvidenceReader.Read(display.DeviceIdentity, display.Connection == DisplayConnection.Internal);
+                diagnostics.AddRange(identity.Diagnostics);
+                warnings.AddRange(identity.Warnings.Select(w => $"Display {i + 1}: {w}"));
+                entries.Add(new(display, diagnostics.AsReadOnly())
+                {
+                    IdentityEvidence = identity.Evidence,
+                    ConnectionEvidence = new(display.Connection, display.DeviceIdentity, adapterError == 0 ? adapter.DevicePath : null,
+                        path.Target.Adapter.ToString(), sourceError == 0 ? source.Name : null, path.Source.Id, path.Target.Id,
+                        targetError == 0 ? target.ConnectorInstance : null)
+                });
             }
             // Mirrored targets deliberately remain separate, even when they share a source.
             return new(DateTimeOffset.Now, entries.AsReadOnly(), warnings.AsReadOnly());

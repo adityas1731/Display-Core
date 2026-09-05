@@ -1,6 +1,6 @@
 # DisplayCore
 
-DisplayCore is a Windows monitor and wallpaper management project under development. The WinUI 3 app currently discovers active displays, shows their desktop configuration and identity diagnostics, and refreshes on display-change notifications.
+DisplayCore is a Windows monitor and wallpaper management project under development. The WinUI 3 app discovers active displays, remembers their identities in a local per-user registry, shows configuration and identity diagnostics, and refreshes on display-change notifications.
 
 ## Projects
 
@@ -23,3 +23,5 @@ dotnet run --project src/DisplayCore.App/DisplayCore.App.csproj
 ```
 
 In Visual Studio, open `DisplayCore.sln` and select `DisplayCore.App` as the startup project. See [display discovery notes](docs/display-discovery.md) for API choices and current limitations.
+
+See [display identity notes](docs/display-identity.md) for matching confidence, ambiguity and registry safety. State is stored at `%LOCALAPPDATA%\DisplayCore\displays.json`; no wallpaper or profile management is implemented yet.

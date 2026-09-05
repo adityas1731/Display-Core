@@ -1,6 +1,6 @@
 # Display discovery
 
-Startup manually composes `WindowsDisplayProvider` and `WindowsDisplayChangeSource` into `DisplayDiscoveryService`. The window requests snapshots from that application service. Core contains only domain records/enums; the application contracts contain no Windows types. No additional runtime packages are required.
+Startup manually composes `WindowsDisplayProvider`, the identity/registry decorator and `WindowsDisplayChangeSource` into `DisplayDiscoveryService`. The window requests snapshots from that application service. Core contains domain models and the hardware-independent identity matcher; the application contracts contain no Windows types. No additional runtime packages are required. See [display identity](display-identity.md) for T004's evidence and persistence layer.
 
 ## Native queries
 
@@ -24,7 +24,7 @@ The page has loading, empty, warning and error states. A failed query clears the
 - Different APIs are not one atomic snapshot; a transition may briefly produce a warning/error until a notification or manual refresh obtains consistent data.
 - In clone mode, primary means the primary desktop source; multiple physical targets may share it.
 - Output technology is the driver's report, not proof of the whole transport. A USB dock can report HDMI; `IndirectWired` alone does not establish DisplayLink branding. Adapter paths in diagnostics help distinguish these cases.
-- Manufacturer/model are PnP hardware-code evidence. No EDID serial parsing, persistent identity algorithm, topology mutation or display settings are implemented.
+- T003 manufacturer/model diagnostics remain PnP hardware-code evidence. T004 separately adds validated EDID/device evidence and persistent identity matching. No topology mutation or display settings are implemented.
 - A physical unplug/replug test still needs a person at the machine. Synthetic window messages test the notification pipeline but do not prove every driver emits notifications for every transition.
 
 Mapping/ABI tests use managed fixtures and do not call display hardware. Service tests cover notification coalescing, disposal, empty snapshots and error propagation. Run the normal solution restore/build/test commands in the README.

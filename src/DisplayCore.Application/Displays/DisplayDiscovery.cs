@@ -4,8 +4,17 @@ namespace DisplayCore.Application.Displays;
 
 // Platform diagnostics are presentation data, not part of the domain identity contract.
 public sealed record DiagnosticField(string Name, string Value);
-public sealed record DisplayEntry(DetectedDisplay Display, IReadOnlyList<DiagnosticField> Diagnostics);
-public sealed record DisplaySnapshot(DateTimeOffset CapturedAt, IReadOnlyList<DisplayEntry> Displays, IReadOnlyList<string> Warnings);
+public sealed record DisplayEntry(DetectedDisplay Display, IReadOnlyList<DiagnosticField> Diagnostics)
+{
+    public DisplayIdentityEvidence IdentityEvidence { get; init; } = new();
+    public DisplayConnectionEvidence? ConnectionEvidence { get; init; }
+    public DisplayIdentityResolution? Identity { get; init; }
+}
+public sealed record KnownDisplayState(KnownDisplay Display, bool IsAvailable);
+public sealed record DisplaySnapshot(DateTimeOffset CapturedAt, IReadOnlyList<DisplayEntry> Displays, IReadOnlyList<string> Warnings)
+{
+    public IReadOnlyList<KnownDisplayState> KnownDisplays { get; init; } = [];
+}
 
 public interface IDisplayProvider
 {

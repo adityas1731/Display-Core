@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using DisplayCore.Application.Displays;
 using DisplayCore.Platform.Windows.Displays;
+using DisplayCore.Platform.Windows.Persistence;
 
 namespace DisplayCore.App;
 
@@ -28,7 +29,9 @@ public partial class App : Microsoft.UI.Xaml.Application
             changes = new NoDisplayChanges();
             notificationWarning = exception.Message + " Use Refresh to update displays manually.";
         }
-        window.StartDiscovery(new DisplayDiscoveryService(new WindowsDisplayProvider(), changes), notificationWarning);
+        var provider = new IdentityDisplayProvider(new WindowsDisplayProvider(),
+            new JsonDisplayRegistryStore(JsonDisplayRegistryStore.DefaultPath));
+        window.StartDiscovery(new DisplayDiscoveryService(provider, changes), notificationWarning);
         _window.Activate();
     }
 
