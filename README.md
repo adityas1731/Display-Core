@@ -1,6 +1,6 @@
 # DisplayCore
 
-DisplayCore is a Windows monitor and wallpaper management project under development. The repository currently contains the solution architecture and a minimal WinUI 3 application shell.
+DisplayCore is a Windows monitor and wallpaper management project under development. The WinUI 3 app currently discovers active displays, shows their desktop configuration and identity diagnostics, and refreshes on display-change notifications.
 
 ## Projects
 
@@ -9,10 +9,11 @@ DisplayCore is a Windows monitor and wallpaper management project under developm
 - `DisplayCore.Application` — application workflows
 - `DisplayCore.Platform.Windows` — Windows-specific integrations
 - `DisplayCore.Core.Tests` — unit tests for the Core project
+- `DisplayCore.Platform.Windows.Tests` — hardware-independent native mapping and discovery-service tests
 
 ## Build
 
-On Windows with the .NET 8 SDK installed:
+On Windows with the .NET 8.0.424 SDK (or a later 8.0.4xx patch) installed, as specified by `global.json`. The current app targets x64. Check `dotnet --list-sdks`; installing only the .NET runtime is insufficient.
 
 ```powershell
 dotnet restore DisplayCore.sln
@@ -20,3 +21,5 @@ dotnet build DisplayCore.sln --no-restore
 dotnet test DisplayCore.sln --no-build
 dotnet run --project src/DisplayCore.App/DisplayCore.App.csproj
 ```
+
+In Visual Studio, open `DisplayCore.sln` and select `DisplayCore.App` as the startup project. See [display discovery notes](docs/display-discovery.md) for API choices and current limitations.

@@ -1,0 +1,53 @@
+using System.Runtime.InteropServices;
+using DisplayCore.Application.Displays;
+
+namespace DisplayCore.Platform.Windows.Displays;
+
+/// <summary>Attach and dispose on the HWND's UI thread. Owns no window or message pump.</summary>
+public sealed class WindowsDisplayChangeSource : IDisplayChangeSource
+{
+    private readonly nint _window;
+    private readonly SubclassProc _callback;
+    private bool _attached;
+
+    public WindowsDisplayChangeSource(nint window)
+    {
+        _window = window;
+        _callback = WindowProc;
+        if (!SetWindowSubclass(window, _callback, 1, 0))
+            throw new DisplayDiscoveryException("Could not subscribe to Windows display-change messages.");
+        _attached = true;
+    }
+
+    public event EventHandler? Changed;
+
+    private nint WindowProc(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
+    {
+        // WM_DISPLAYCHANGE; WM_DEVICECHANGE with DEVNODES_CHANGED / arrival / removal.
+        if (message == 0x007e || (message == 0x0219 && wParam is 7 or 0x8000 or 0x8004))
+            Changed?.Invoke(this, EventArgs.Empty);
+        if (message == 0x0082) Dispose(); // WM_NCDESTROY
+        return DefSubclassProc(hwnd, message, wParam, lParam);
+    }
+
+    public void Dispose()
+    {
+        if (!_attached) return;
+        RemoveWindowSubclass(_window, _callback, 1);
+        _attached = false;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate nint SubclassProc(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data);
+
+    [DllImport("comctl32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowSubclass(nint hwnd, SubclassProc callback, nuint id, nuint data);
+
+    [DllImport("comctl32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RemoveWindowSubclass(nint hwnd, SubclassProc callback, nuint id);
+
+    [DllImport("comctl32.dll")]
+    private static extern nint DefSubclassProc(nint hwnd, uint message, nuint wParam, nint lParam);
+}
