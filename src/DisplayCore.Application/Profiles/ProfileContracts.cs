@@ -47,6 +47,14 @@ public interface IDisplayProfileApplier
         CancellationToken cancellationToken = default);
 }
 
+public interface IDisplayProfileService
+{
+    Task<IReadOnlyList<DisplayProfile>> ListAsync(CancellationToken cancellationToken = default);
+    Task<DisplayProfile> CaptureAsync(string name, CancellationToken cancellationToken = default);
+    Task DeleteAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<ProfileApplyResult> ApplyAsync(Guid id, CancellationToken cancellationToken = default);
+}
+
 public interface IProfileTransitionCoordinator
 {
     void BeginProfileTransition();

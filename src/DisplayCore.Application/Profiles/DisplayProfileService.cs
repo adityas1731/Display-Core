@@ -8,7 +8,7 @@ namespace DisplayCore.Application.Profiles;
 
 public sealed class DisplayProfileService(IDisplayProvider displays, IDisplayProfileStore store,
     IDisplayProfileApplier applier, IProfileTransitionCoordinator transitions, TimeProvider? timeProvider = null,
-    ILogger<DisplayProfileService>? logger = null)
+    ILogger<DisplayProfileService>? logger = null) : IDisplayProfileService
 {
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly SemaphoreSlim _gate = new(1, 1);

@@ -1,4 +1,5 @@
 using DisplayCore.Application.Displays;
+using DisplayCore.Application.Background;
 using DisplayCore.Core.Displays;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -8,26 +9,36 @@ using DisplayCore.Core.Profiles;
 
 namespace DisplayCore.App;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainWindow : Window, IBackgroundWindow
 {
     private DisplayDiscoveryService? _discovery;
-    private DisplayProfileService? _profiles;
+    private IDisplayProfileService? _profiles;
+    private ProfileCommandService? _profileCommands;
     private readonly CancellationTokenSource _lifetime = new();
+    private Func<bool>? _closeRequested;
     private string? _notificationWarning;
-    private bool _refreshing, _pendingRefresh, _closed;
+    private bool _refreshing, _pendingRefresh, _closed, _allowClose;
     private int _refreshCount;
 
     public MainWindow()
     {
         InitializeComponent();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(900, 900));
+        AppWindow.Closing += OnClosing;
         Closed += OnClosed;
     }
 
-    public void StartDiscovery(DisplayDiscoveryService discovery, DisplayProfileService profiles, string? notificationWarning)
+    public event EventHandler? ProfilesChanged;
+    public event EventHandler? ReallyClosed;
+
+    public void ConfigureCloseRequest(Func<bool> closeRequested) => _closeRequested = closeRequested;
+
+    public void StartDiscovery(DisplayDiscoveryService discovery, IDisplayProfileService profiles,
+        ProfileCommandService profileCommands, string? notificationWarning)
     {
         _discovery = discovery;
         _profiles = profiles;
+        _profileCommands = profileCommands;
         _notificationWarning = notificationWarning;
         discovery.DisplaysChanged += OnDisplaysChanged;
         _ = RefreshAsync();
@@ -47,6 +58,7 @@ public sealed partial class MainWindow : Window
             var profile = await _profiles.CaptureAsync(ProfileName.Text, _lifetime.Token);
             ProfileName.Text = "";
             await ReloadProfilesAsync();
+            ProfilesChanged?.Invoke(this, EventArgs.Empty);
             ShowMessage("Profile saved", $"{profile.Name} now represents the current display topology.", InfoBarSeverity.Success);
         }
         catch (Exception exception) when (exception is DisplayProfileException or OperationCanceledException)
@@ -57,15 +69,23 @@ public sealed partial class MainWindow : Window
 
     private async void ApplyProfileClicked(object sender, RoutedEventArgs args)
     {
-        if (_profiles is null || sender is not Button { Tag: Guid id }) return;
+        if (_profiles is null || _profileCommands is null || sender is not Button { Tag: Guid id }) return;
         try
         {
-            var result = await _profiles.ApplyAsync(id, _lifetime.Token);
+            var profile = (await _profiles.ListAsync(_lifetime.Token)).SingleOrDefault(item => item.Id == id);
+            if (profile is null) throw new DisplayProfileException("Profile was not found.");
+            var outcome = await _profileCommands.ApplyAsync(id, profile.Name, ProfileCommandSource.MainWindow, _lifetime.Token);
             if (_closed) return;
             await RefreshAsync();
             if (_closed) return;
-            ShowMessage(result.Succeeded ? "Profile applied" : "Profile was not fully applied",
-                string.Join(Environment.NewLine, result.Diagnostics), result.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error);
+            if (!outcome.Accepted)
+                ShowMessage(outcome.Feedback!.Title, outcome.Feedback.Message, InfoBarSeverity.Informational);
+            else if (outcome.Result is { } result)
+                ShowMessage(result.Succeeded ? "Profile applied" : "Profile was not fully applied",
+                    string.Join(Environment.NewLine, result.Diagnostics),
+                    result.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error);
+            else if (outcome.Feedback is { } feedback)
+                ShowMessage(feedback.Title, feedback.Message, InfoBarSeverity.Error);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception exception)
@@ -81,6 +101,7 @@ public sealed partial class MainWindow : Window
         {
             await _profiles.DeleteAsync(id, _lifetime.Token);
             await ReloadProfilesAsync();
+            ProfilesChanged?.Invoke(this, EventArgs.Empty);
         }
         catch (DisplayProfileException exception) { ShowMessage("Unable to delete profile", exception.Message, InfoBarSeverity.Error); }
     }
@@ -230,5 +251,31 @@ public sealed partial class MainWindow : Window
             _discovery.Dispose();
         }
         _lifetime.Dispose();
+        ReallyClosed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnClosing(Microsoft.UI.Windowing.AppWindow sender,
+        Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
+    {
+        if (!_allowClose && _closeRequested?.Invoke() == true) args.Cancel = true;
+    }
+
+    public void ShowAndActivate()
+    {
+        if (_closed) return;
+        AppWindow.Show();
+        Activate();
+    }
+
+    public void Hide()
+    {
+        if (!_closed) AppWindow.Hide();
+    }
+
+    public void CloseForExit()
+    {
+        if (_closed) return;
+        _allowClose = true;
+        Close();
     }
 }

@@ -1,0 +1,99 @@
+using DisplayCore.Application.Hotkeys;
+using DisplayCore.Platform.Windows.Persistence;
+
+namespace DisplayCore.Platform.Windows.Tests;
+
+[TestClass]
+public sealed class HotkeyTests
+{
+    [TestMethod]
+    public async Task Json_store_round_trips_profile_guid_and_gesture()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "DisplayCore-tests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "hotkeys.json");
+        try
+        {
+            var expected = new ProfileHotkeyBinding(Guid.NewGuid(),
+                HotkeyModifiers.Control | HotkeyModifiers.Alt, 0x31);
+            var store = new JsonHotkeyStore(path);
+
+            await store.SaveAsync([expected]);
+            var actual = (await store.LoadAsync()).Single();
+
+            Assert.AreEqual(expected, actual);
+            StringAssert.Contains(await File.ReadAllTextAsync(path), expected.ProfileId.ToString());
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task Duplicate_gesture_is_rejected_before_persistence()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var store = new Store();
+        using var service = new HotkeyService(store, new Registrar());
+        await service.InitializeAsync([first, second]);
+        await service.SetBindingAsync(new(first, HotkeyModifiers.Control, 0x31));
+
+        await Assert.ThrowsExceptionAsync<HotkeyConfigurationException>(() =>
+            service.SetBindingAsync(new(second, HotkeyModifiers.Control, 0x31)));
+
+        Assert.AreEqual(1, store.Items.Count);
+        Assert.AreEqual(first, store.Items.Single().ProfileId);
+    }
+
+    [TestMethod]
+    public async Task Deleted_profile_binding_is_retained_but_not_registered()
+    {
+        var deleted = Guid.NewGuid();
+        var registrar = new Registrar();
+        using var service = new HotkeyService(
+            new Store { Items = [new(deleted, HotkeyModifiers.Alt, 0x32)] }, registrar);
+
+        var result = await service.InitializeAsync([Guid.NewGuid()]);
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(0, registrar.RegisterCalls);
+        Assert.AreEqual(deleted, service.Bindings.Single().ProfileId);
+    }
+
+    [TestMethod]
+    public async Task Native_registration_failure_is_reported_without_losing_binding()
+    {
+        var profile = Guid.NewGuid();
+        var registrar = new Registrar { Result = new(false, "gesture already in use") };
+        using var service = new HotkeyService(
+            new Store { Items = [new(profile, HotkeyModifiers.Windows, 0x33)] }, registrar);
+
+        var result = await service.InitializeAsync([profile]);
+
+        Assert.IsFalse(result.Succeeded);
+        StringAssert.Contains(result.Warnings.Single(), "gesture already in use");
+        Assert.AreEqual(profile, service.Bindings.Single().ProfileId);
+    }
+
+    private sealed class Store : IHotkeyStore
+    {
+        public IReadOnlyList<ProfileHotkeyBinding> Items = [];
+        public Task<IReadOnlyList<ProfileHotkeyBinding>> LoadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(Items);
+        public Task SaveAsync(IReadOnlyList<ProfileHotkeyBinding> bindings,
+            CancellationToken cancellationToken = default)
+        { Items = bindings.ToArray(); return Task.CompletedTask; }
+    }
+
+    private sealed class Registrar : IGlobalHotkeyRegistrar
+    {
+        public event EventHandler<ProfileHotkeyEventArgs>? Pressed;
+        public HotkeyRegistrationResult Result = new(true);
+        public int RegisterCalls;
+        public HotkeyRegistrationResult Register(ProfileHotkeyBinding binding) { RegisterCalls++; return Result; }
+        public void Clear() { }
+        public void Dispose() { }
+        public void Raise(Guid id) => Pressed?.Invoke(this, new(id));
+    }
+}
