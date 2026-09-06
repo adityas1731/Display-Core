@@ -2,56 +2,142 @@ using DisplayCore.Application.Displays;
 
 namespace DisplayCore.Application.Wallpapers;
 
-/// <summary>While the window is open, bounded polling observes manual wallpaper changes and completes pending confirmation.</summary>
-public sealed class WallpaperRefreshSource : IDisplayChangeSource
+/// <summary>Runs a bounded convergence sequence after startup or a relevant native event, then remains idle.</summary>
+public sealed class WallpaperRefreshSource : IDisplayChangeSource, IDisplayConvergenceSource
 {
+    private static readonly TimeSpan InitialFollowupDelay = TimeSpan.FromMilliseconds(750);
+    private static readonly TimeSpan FollowupInterval = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan MinimumConvergenceWindow = TimeSpan.FromSeconds(10);
+    private const int RequiredStableObservations = 3;
+    private const int MaximumFollowups = 11;
     private readonly IDisplayChangeSource _native;
     private readonly IWallpaperDecisionSink? _decisions;
-    private readonly Timer _poll;
-    private readonly Timer _topologyFollowup;
-    private int _remainingTopologyFollowups;
-    private int _disposed;
+    private readonly TimeProvider _time;
+    private readonly TimeSpan _initialDelay;
+    private readonly TimeSpan _followupInterval;
+    private readonly TimeSpan _minimumWindow;
+    private readonly int _requiredStableObservations;
+    private readonly int _maximumFollowups;
+    private readonly Timer _followup;
+    private readonly object _gate = new();
+    private long _windowStarted;
+    private int _followups;
+    private int _stableObservations;
+    private bool _active;
+    private bool _disposed;
+
     public WallpaperRefreshSource(IDisplayChangeSource native, IWallpaperDecisionSink? decisions = null)
+        : this(native, decisions, TimeProvider.System, InitialFollowupDelay, FollowupInterval,
+            MinimumConvergenceWindow, RequiredStableObservations, MaximumFollowups) { }
+
+    internal WallpaperRefreshSource(IDisplayChangeSource native, IWallpaperDecisionSink? decisions, TimeProvider time,
+        TimeSpan initialDelay, TimeSpan followupInterval, TimeSpan minimumWindow,
+        int requiredStableObservations, int maximumFollowups)
     {
+        if (initialDelay <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(initialDelay));
+        if (followupInterval <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(followupInterval));
+        if (minimumWindow < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(minimumWindow));
+        ArgumentOutOfRangeException.ThrowIfLessThan(requiredStableObservations, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maximumFollowups, 1);
         _native = native;
         _decisions = decisions;
-        _poll = new Timer(_ => RaiseChanged("Wallpaper observation poll."), null, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3));
-        _topologyFollowup = new Timer(_ => OnTopologyFollowup());
+        _time = time;
+        _initialDelay = initialDelay;
+        _followupInterval = followupInterval;
+        _minimumWindow = minimumWindow;
+        _requiredStableObservations = requiredStableObservations;
+        _maximumFollowups = maximumFollowups;
+        _followup = new Timer(_ => OnFollowup());
         native.Changed += OnNativeChanged;
     }
+
     public event EventHandler? Changed;
+
     private void OnNativeChanged(object? sender, EventArgs args)
     {
-        if (Volatile.Read(ref _disposed) != 0) return;
-        Interlocked.Exchange(ref _remainingTopologyFollowups, 3);
-        _topologyFollowup.Change(TimeSpan.FromMilliseconds(750), TimeSpan.FromMilliseconds(750));
+        lock (_gate)
+        {
+            if (_disposed) return;
+            StartConvergence();
+        }
         RaiseChanged("Native display notification.");
     }
-    private void OnTopologyFollowup()
+
+    private void StartConvergence()
     {
-        if (Volatile.Read(ref _disposed) != 0) return;
-        var remaining = Interlocked.Decrement(ref _remainingTopologyFollowups);
-        if (remaining < 0) { _topologyFollowup.Change(Timeout.Infinite, Timeout.Infinite); return; }
-        RaiseChanged("Bounded topology follow-up.");
-        if (remaining == 0) _topologyFollowup.Change(Timeout.Infinite, Timeout.Infinite);
+        _active = true;
+        _windowStarted = _time.GetTimestamp();
+        _followups = 0;
+        _stableObservations = 0;
+        _followup.Change(_initialDelay, Timeout.InfiniteTimeSpan);
     }
+
+    public void BeginConvergence()
+    {
+        lock (_gate)
+        {
+            if (!_disposed && !_active) StartConvergence();
+        }
+    }
+
+    private void OnFollowup()
+    {
+        lock (_gate)
+        {
+            if (_disposed || !_active) return;
+            _followups++;
+            if (_followups < _maximumFollowups)
+                _followup.Change(_followupInterval, Timeout.InfiniteTimeSpan);
+        }
+        RaiseChanged("Bounded convergence follow-up.");
+    }
+
+    public void Reconciled(DisplaySnapshot snapshot)
+    {
+        lock (_gate)
+        {
+            if (_disposed || !_active) return;
+            var stable = snapshot.Displays.Count > 0 && snapshot.Displays.All(entry => entry.Wallpaper?.RestoreState is
+                WallpaperRestoreState.Current or WallpaperRestoreState.Restored or WallpaperRestoreState.Captured or WallpaperRestoreState.NoImage);
+            _stableObservations = stable ? _stableObservations + 1 : 0;
+            if (_followups >= _maximumFollowups
+                || (_time.GetElapsedTime(_windowStarted) >= _minimumWindow
+                    && _stableObservations >= _requiredStableObservations))
+            {
+                _active = false;
+                _followup.Change(Timeout.Infinite, Timeout.Infinite);
+                WriteDecision("Convergence complete; follow-up scheduling stopped.");
+            }
+        }
+    }
+
     private void RaiseChanged(string reason)
     {
-        if (Volatile.Read(ref _disposed) != 0) return;
+        lock (_gate) { if (_disposed) return; }
+        WriteDecision(reason);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void WriteDecision(string reason)
+    {
         try
         {
             _decisions?.Write(new(DateTimeOffset.UtcNow, null, null, null, "{}", null, null, null, null, null,
                 "Refresh callback", reason, false, 0));
         }
         catch { /* diagnostics must never affect refresh */ }
-        Changed?.Invoke(this, EventArgs.Empty);
     }
+
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        _poll.Dispose();
-        _topologyFollowup.Dispose();
-        _native.Changed -= OnNativeChanged;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _active = false;
+            _native.Changed -= OnNativeChanged;
+            _followup.Dispose();
+        }
         _native.Dispose();
     }
 }

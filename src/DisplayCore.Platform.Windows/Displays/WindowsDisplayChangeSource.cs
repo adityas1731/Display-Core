@@ -24,11 +24,18 @@ public sealed class WindowsDisplayChangeSource : IDisplayChangeSource
     private nint WindowProc(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
     {
         // WM_DISPLAYCHANGE; WM_DEVICECHANGE with DEVNODES_CHANGED / arrival / removal.
-        if (message == 0x007e || (message == 0x0219 && wParam is 7 or 0x8000 or 0x8004))
+        var setting = message == 0x001a && lParam != 0 ? Marshal.PtrToStringUni(lParam) : null;
+        if (IsRelevantMessage(message, wParam, setting))
             Changed?.Invoke(this, EventArgs.Empty);
         if (message == 0x0082) Dispose(); // WM_NCDESTROY
         return DefSubclassProc(hwnd, message, wParam, lParam);
     }
+
+    internal static bool IsRelevantMessage(uint message, nuint wParam, string? setting) =>
+        message == 0x007e
+        || (message == 0x0219 && wParam is 7 or 0x8000 or 0x8004)
+        || (message == 0x001a && (wParam == 20
+            || string.Equals(setting, "Control Panel\\Desktop", StringComparison.OrdinalIgnoreCase)));
 
     public void Dispose()
     {

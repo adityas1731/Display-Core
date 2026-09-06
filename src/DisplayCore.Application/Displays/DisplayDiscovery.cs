@@ -27,6 +27,13 @@ public interface IDisplayChangeSource : IDisposable
     event EventHandler? Changed;
 }
 
+/// <summary>Receives completed observations so an event-scoped change source can stop follow-up work once state converges.</summary>
+public interface IDisplayConvergenceSource
+{
+    void BeginConvergence();
+    void Reconciled(DisplaySnapshot snapshot);
+}
+
 public sealed class DisplayDiscoveryException(string message, Exception? innerException = null)
     : Exception(message, innerException);
 
@@ -49,8 +56,14 @@ public sealed class DisplayDiscoveryService : IDisposable
 
     public event EventHandler? DisplaysChanged;
 
-    public Task<DisplaySnapshot> RefreshAsync(CancellationToken cancellationToken = default)
-        => _provider.GetDisplaysAsync(cancellationToken);
+    public async Task<DisplaySnapshot> RefreshAsync(CancellationToken cancellationToken = default)
+    {
+        var convergence = _changes as IDisplayConvergenceSource;
+        convergence?.BeginConvergence();
+        var snapshot = await _provider.GetDisplaysAsync(cancellationToken);
+        convergence?.Reconciled(snapshot);
+        return snapshot;
+    }
 
     private void OnChanged(object? sender, EventArgs args)
     {

@@ -34,20 +34,41 @@ public sealed class DisplayDiscoveryServiceTests
         Assert.AreEqual("Native error evidence", error.Message);
     }
 
-    private sealed class FakeChanges : IDisplayChangeSource
+    [TestMethod]
+    public async Task Manual_refresh_always_invokes_provider_without_a_change_notification()
+    {
+        var provider = new FakeProvider();
+        var changes = new FakeChanges();
+        using var service = new DisplayDiscoveryService(provider, changes);
+
+        await service.RefreshAsync();
+        await service.RefreshAsync();
+
+        Assert.AreEqual(2, provider.Calls);
+        Assert.AreEqual(2, changes.BeginCalls);
+    }
+
+    private sealed class FakeChanges : IDisplayChangeSource, IDisplayConvergenceSource
     {
         public event EventHandler? Changed;
         public bool Disposed { get; private set; }
+        public int BeginCalls { get; private set; }
         public int SubscriberCount => Changed?.GetInvocationList().Length ?? 0;
         public void Raise() => Changed?.Invoke(this, EventArgs.Empty);
+        public void BeginConvergence() => BeginCalls++;
+        public void Reconciled(DisplaySnapshot snapshot) { }
         public void Dispose() => Disposed = true;
     }
 
     private sealed class FakeProvider : IDisplayProvider
     {
         public bool Fail { get; set; }
+        public int Calls { get; private set; }
         public Task<DisplaySnapshot> GetDisplaysAsync(CancellationToken cancellationToken = default)
-            => Fail ? Task.FromException<DisplaySnapshot>(new DisplayDiscoveryException("Native error evidence"))
+        {
+            Calls++;
+            return Fail ? Task.FromException<DisplaySnapshot>(new DisplayDiscoveryException("Native error evidence"))
                 : Task.FromResult(new DisplaySnapshot(DateTimeOffset.Now, [], []));
+        }
     }
 }
