@@ -80,6 +80,14 @@ public sealed class WallpaperRefreshSource : IDisplayChangeSource, IDisplayConve
         }
     }
 
+    public void RestartConvergence()
+    {
+        lock (_gate)
+        {
+            if (!_disposed) StartConvergence();
+        }
+    }
+
     private void OnFollowup()
     {
         lock (_gate)

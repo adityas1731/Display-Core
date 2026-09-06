@@ -8,6 +8,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <TextBlock Text="DisplayCore" Style="{StaticResource TitleTextBlockStyle}" />
@@ -22,8 +23,16 @@
                 <Button x:Name="RefreshButton" Content="Refresh" Click="RefreshClicked" AutomationProperties.AutomationId="RefreshDisplays" />
             </StackPanel>
         </Grid>
-        <InfoBar x:Name="MessageBar" Grid.Row="2" IsOpen="False" IsClosable="False" />
-        <ScrollViewer x:Name="DisplayScroll" Grid.Row="3" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel Grid.Row="2" Spacing="8">
+            <TextBlock Text="Profiles" Style="{StaticResource SubtitleTextBlockStyle}" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBox x:Name="ProfileName" Width="260" PlaceholderText="Profile name" AutomationProperties.AutomationId="ProfileName" />
+                <Button Content="Save Current" Click="SaveProfileClicked" AutomationProperties.AutomationId="SaveCurrentProfile" />
+            </StackPanel>
+            <StackPanel x:Name="ProfileList" Spacing="6" />
+        </StackPanel>
+        <InfoBar x:Name="MessageBar" Grid.Row="3" IsOpen="False" IsClosable="False" />
+        <ScrollViewer x:Name="DisplayScroll" Grid.Row="4" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
             <StackPanel x:Name="DisplayCards" Spacing="12" />
         </ScrollViewer>
     </Grid>

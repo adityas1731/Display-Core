@@ -1,0 +1,152 @@
+using DisplayCore.Application.Displays;
+using DisplayCore.Application.Profiles;
+using DisplayCore.Core.Displays;
+using DisplayCore.Core.Profiles;
+
+namespace DisplayCore.Platform.Windows.Tests;
+
+[TestClass]
+public sealed class DisplayProfileServiceTests
+{
+    private static readonly DisplayIdentity Identity = DisplayIdentity.Create();
+
+    [TestMethod]
+    public async Task Capture_uses_physical_identity_and_overwrites_by_name()
+    {
+        var store = new Store();
+        var service = new DisplayProfileService(new Displays(), store, new Applier(), new Transitions());
+        var first = await service.CaptureAsync(" Main ");
+        var second = await service.CaptureAsync("main");
+
+        Assert.AreEqual(first.Id, second.Id);
+        Assert.AreEqual(1, store.Items.Length);
+        var target = second.Displays.Single();
+        Assert.AreEqual(Identity, target.DisplayId);
+        Assert.IsNull(typeof(DisplayProfileTarget).GetProperty("EnumerationId"));
+        Assert.AreEqual(new DesktopPosition(0, 0), target.Position);
+        Assert.AreEqual(DisplayOrientation.PortraitFlipped, target.Orientation);
+    }
+
+    [TestMethod]
+    public async Task List_and_delete_are_persistent_crud_operations()
+    {
+        var store = new Store();
+        var service = new DisplayProfileService(new Displays(), store, new Applier(), new Transitions());
+        var profile = await service.CaptureAsync("Zed");
+        await service.CaptureAsync("Alpha");
+        CollectionAssert.AreEqual(new[] { "Alpha", "Zed" }, (await service.ListAsync()).Select(item => item.Name).ToArray());
+        await service.DeleteAsync(profile.Id);
+        Assert.AreEqual("Alpha", (await service.ListAsync()).Single().Name);
+    }
+
+    [TestMethod]
+    public async Task Apply_resolves_known_identity_and_brackets_wallpaper_transition()
+    {
+        var store = new Store(); var applier = new Applier(); var transitions = new Transitions();
+        var service = new DisplayProfileService(new Displays(), store, applier, transitions);
+        var profile = await service.CaptureAsync("Main");
+        var result = await service.ApplyAsync(profile.Id);
+        Assert.AreEqual(ProfileApplyStatus.Applied, result.Status);
+        Assert.AreEqual(Identity, applier.Profile!.Displays.Single().DisplayId);
+        Assert.AreEqual(1, transitions.Before); Assert.AreEqual(1, transitions.After);
+    }
+
+    [TestMethod]
+    public async Task Apply_when_applier_throws_still_ends_wallpaper_transition()
+    {
+        var store = new Store(); var transitions = new Transitions();
+        var service = new DisplayProfileService(new Displays(), store,
+            new ThrowingApplier(new InvalidOperationException("fixture")), transitions);
+        var profile = await service.CaptureAsync("Main");
+
+        await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => service.ApplyAsync(profile.Id));
+
+        Assert.AreEqual(1, transitions.Before);
+        Assert.AreEqual(1, transitions.After);
+    }
+
+    [TestMethod]
+    public async Task Apply_when_applier_observes_cancellation_still_ends_wallpaper_transition()
+    {
+        var store = new Store(); var transitions = new Transitions();
+        using var cancellation = new CancellationTokenSource();
+        var service = new DisplayProfileService(new Displays(), store,
+            new CancelingApplier(cancellation), transitions);
+        var profile = await service.CaptureAsync("Main");
+
+        await Assert.ThrowsExceptionAsync<OperationCanceledException>(() => service.ApplyAsync(profile.Id, cancellation.Token));
+
+        Assert.AreEqual(1, transitions.Before);
+        Assert.AreEqual(1, transitions.After);
+    }
+
+    [TestMethod]
+    public async Task Unknown_required_identity_is_rejected_before_native_apply()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var profile = new DisplayProfile(Guid.NewGuid(), "Missing", [new(DisplayIdentity.Create(), true, true,
+            new(0, 0), new(1920, 1080), new(60, 1), DisplayOrientation.Landscape)], now, now);
+        var store = new Store { Items = [profile] }; var applier = new Applier();
+        var result = await new DisplayProfileService(new Displays(), store, applier, new Transitions()).ApplyAsync(profile.Id);
+        Assert.AreEqual(ProfileApplyStatus.Unavailable, result.Status);
+        Assert.IsNull(applier.Profile);
+    }
+
+    private sealed class Displays : IDisplayProvider
+    {
+        public Task<DisplaySnapshot> GetDisplaysAsync(CancellationToken cancellationToken = default)
+        {
+            var detected = new DetectedDisplay(42, "Fixture", "transient-path", true, true, new(1080, 1920),
+                new(60000, 1000), new(0, 0), DisplayOrientation.PortraitFlipped, DisplayConnection.DisplayPort, "ABC", "1");
+            var evidence = new DisplayIdentityEvidence { Manufacturer = "ABC", Product = "1", SerialNumber = "SERIAL" };
+            var resolution = new DisplayIdentityResolution(Identity, IdentityResult.Matched, IdentityConfidence.Exact, "Fixture", []);
+            var known = new KnownDisplay(Identity, "Fixture", evidence, IdentityConfidence.Exact,
+                DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null);
+            return Task.FromResult(new DisplaySnapshot(DateTimeOffset.UtcNow,
+                [new DisplayEntry(detected, []) { Identity = resolution, IdentityEvidence = evidence }], [])
+                { KnownDisplays = [new(known, true)] });
+        }
+    }
+
+    private sealed class Store : IDisplayProfileStore, IDisplayProfileStoreSession
+    {
+        public DisplayProfile[] Items = [];
+        public IReadOnlyList<DisplayProfile> Profiles => Items;
+        public Task<IDisplayProfileStoreSession> OpenAsync(CancellationToken cancellationToken = default) => Task.FromResult<IDisplayProfileStoreSession>(this);
+        public Task SaveAsync(IReadOnlyList<DisplayProfile> profiles, CancellationToken cancellationToken = default)
+        { Items = profiles.ToArray(); return Task.CompletedTask; }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class Applier : IDisplayProfileApplier
+    {
+        public DisplayProfile? Profile;
+        public Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
+            CancellationToken cancellationToken = default)
+        { Profile = profile; return Task.FromResult(new ProfileApplyResult(ProfileApplyStatus.Applied, ["ok"])); }
+    }
+
+    private sealed class ThrowingApplier(Exception exception) : IDisplayProfileApplier
+    {
+        public Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
+            CancellationToken cancellationToken = default) => Task.FromException<ProfileApplyResult>(exception);
+    }
+
+    private sealed class CancelingApplier(CancellationTokenSource cancellation) : IDisplayProfileApplier
+    {
+        public Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
+            CancellationToken cancellationToken = default)
+        {
+            cancellation.Cancel();
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new AssertFailedException("The applier did not observe cancellation.");
+        }
+    }
+
+    private sealed class Transitions : IProfileTransitionCoordinator
+    {
+        public int Before, After;
+        public void BeginProfileTransition() => Before++;
+        public void BeginPostApplyConvergence() => After++;
+    }
+}

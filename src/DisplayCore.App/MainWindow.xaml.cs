@@ -3,12 +3,15 @@ using DisplayCore.Core.Displays;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using DisplayCore.Application.Profiles;
+using DisplayCore.Core.Profiles;
 
 namespace DisplayCore.App;
 
 public sealed partial class MainWindow : Window
 {
     private DisplayDiscoveryService? _discovery;
+    private DisplayProfileService? _profiles;
     private readonly CancellationTokenSource _lifetime = new();
     private string? _notificationWarning;
     private bool _refreshing, _pendingRefresh, _closed;
@@ -21,18 +24,95 @@ public sealed partial class MainWindow : Window
         Closed += OnClosed;
     }
 
-    public void StartDiscovery(DisplayDiscoveryService discovery, string? notificationWarning)
+    public void StartDiscovery(DisplayDiscoveryService discovery, DisplayProfileService profiles, string? notificationWarning)
     {
         _discovery = discovery;
+        _profiles = profiles;
         _notificationWarning = notificationWarning;
         discovery.DisplaysChanged += OnDisplaysChanged;
         _ = RefreshAsync();
+        _ = ReloadProfilesAsync();
     }
 
     private void OnDisplaysChanged(object? sender, EventArgs args)
         => DispatcherQueue.TryEnqueue(() => _ = RefreshAsync());
 
     private async void RefreshClicked(object sender, RoutedEventArgs args) => await RefreshAsync();
+
+    private async void SaveProfileClicked(object sender, RoutedEventArgs args)
+    {
+        if (_profiles is null) return;
+        try
+        {
+            var profile = await _profiles.CaptureAsync(ProfileName.Text, _lifetime.Token);
+            ProfileName.Text = "";
+            await ReloadProfilesAsync();
+            ShowMessage("Profile saved", $"{profile.Name} now represents the current display topology.", InfoBarSeverity.Success);
+        }
+        catch (Exception exception) when (exception is DisplayProfileException or OperationCanceledException)
+        {
+            if (!_closed) ShowMessage("Unable to save profile", exception.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private async void ApplyProfileClicked(object sender, RoutedEventArgs args)
+    {
+        if (_profiles is null || sender is not Button { Tag: Guid id }) return;
+        try
+        {
+            var result = await _profiles.ApplyAsync(id, _lifetime.Token);
+            if (_closed) return;
+            await RefreshAsync();
+            if (_closed) return;
+            ShowMessage(result.Succeeded ? "Profile applied" : "Profile was not fully applied",
+                string.Join(Environment.NewLine, result.Diagnostics), result.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            if (!_closed) ShowMessage("Unable to apply profile", exception.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private async void DeleteProfileClicked(object sender, RoutedEventArgs args)
+    {
+        if (_profiles is null || sender is not Button { Tag: Guid id }) return;
+        try
+        {
+            await _profiles.DeleteAsync(id, _lifetime.Token);
+            await ReloadProfilesAsync();
+        }
+        catch (DisplayProfileException exception) { ShowMessage("Unable to delete profile", exception.Message, InfoBarSeverity.Error); }
+    }
+
+    private async Task ReloadProfilesAsync()
+    {
+        if (_profiles is null || _closed) return;
+        try
+        {
+            var profiles = await _profiles.ListAsync(_lifetime.Token);
+            if (_closed) return;
+            ProfileList.Children.Clear();
+            foreach (var profile in profiles) ProfileList.Children.Add(CreateProfileRow(profile));
+        }
+        catch (DisplayProfileException exception) { ShowMessage("Profiles unavailable", exception.Message, InfoBarSeverity.Warning); }
+    }
+
+    private UIElement CreateProfileRow(DisplayProfile profile)
+    {
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        var name = new TextBlock { Text = profile.Name, VerticalAlignment = VerticalAlignment.Center };
+        var apply = new Button { Content = "Apply", Tag = profile.Id };
+        var delete = new Button { Content = "Delete", Tag = profile.Id };
+        apply.Click += ApplyProfileClicked;
+        delete.Click += DeleteProfileClicked;
+        Grid.SetColumn(apply, 1); Grid.SetColumn(delete, 2);
+        row.Children.Add(name); row.Children.Add(apply); row.Children.Add(delete);
+        return row;
+    }
 
     private async Task RefreshAsync()
     {

@@ -5,6 +5,8 @@ using DisplayCore.Platform.Windows.Displays;
 using DisplayCore.Platform.Windows.Persistence;
 using DisplayCore.Platform.Windows.Wallpapers;
 using DisplayCore.Application.Wallpapers;
+using DisplayCore.Application.Profiles;
+using DisplayCore.Platform.Windows.Profiles;
 
 namespace DisplayCore.App;
 
@@ -37,7 +39,11 @@ public partial class App : Microsoft.UI.Xaml.Application
         var decisionSink = CreateDecisionSink();
         var wallpaperProvider = new WallpaperReconciliationService(provider, new WindowsWallpaperProvider(),
             new JsonWallpaperStore(JsonWallpaperStore.DefaultPath), decisions: decisionSink);
-        window.StartDiscovery(new DisplayDiscoveryService(wallpaperProvider, new WallpaperRefreshSource(changes, decisionSink)), notificationWarning);
+        var refreshSource = new WallpaperRefreshSource(changes, decisionSink);
+        var profiles = new DisplayProfileService(wallpaperProvider,
+            new JsonDisplayProfileStore(JsonDisplayProfileStore.DefaultPath), new WindowsDisplayProfileApplier(),
+            new WallpaperProfileTransitionCoordinator(wallpaperProvider, refreshSource));
+        window.StartDiscovery(new DisplayDiscoveryService(wallpaperProvider, refreshSource), profiles, notificationWarning);
         _window.Activate();
     }
 

@@ -21,6 +21,7 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
     private long _topologySince;
     private bool _protectingTopology;
     private int _convergedReads;
+    private int _profileTransitionRequested;
 
     private sealed class RestoreOperation
     {
@@ -49,6 +50,11 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            if (Interlocked.Exchange(ref _profileTransitionRequested, 0) != 0)
+            {
+                _topology = null;
+                BeginProtection();
+            }
             WriteDecision(new(_time.GetUtcNow(), null, null, null, _topology ?? "{}", null, null, null, null, null,
                 "Discovery start", "Starting display discovery and identity reconciliation.", _protectingTopology,
                 _operations.Values.Sum(operation => operation.Attempts)));
@@ -318,6 +324,8 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
         }
         finally { _gate.Release(); }
     }
+
+    public void BeginProfileTransition() => Interlocked.Exchange(ref _profileTransitionRequested, 1);
 
     private ManualCandidate ObserveCandidate(DisplayIdentity id, string? path)
     {

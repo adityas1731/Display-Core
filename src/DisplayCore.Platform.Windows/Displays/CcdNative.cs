@@ -6,6 +6,15 @@ namespace DisplayCore.Platform.Windows.Displays;
 internal static class CcdNative
 {
     internal const uint QueryFlags = 0x2 | 0x10; // ONLY_ACTIVE_PATHS | VIRTUAL_MODE_AWARE
+    internal const uint QueryAllFlags = 0x1 | 0x10; // ALL_PATHS | VIRTUAL_MODE_AWARE
+    internal const uint PathActive = 0x1;
+    internal const uint PathSupportVirtualMode = 0x8;
+    internal const uint UseSupplied = 0x20;
+    internal const uint Validate = 0x40;
+    internal const uint Apply = 0x80;
+    internal const uint SaveToDatabase = 0x200;
+    internal const uint AllowChanges = 0x400;
+    internal const uint VirtualModeAware = 0x8000;
     internal const int InsufficientBuffer = 122;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -39,6 +48,35 @@ internal static class CcdNative
     [StructLayout(LayoutKind.Sequential)]
     internal struct SourceMode { public uint Width, Height, PixelFormat; public int X, Y; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Size2D { public uint Width, Height; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PointL { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VideoSignalInfo
+    {
+        public ulong PixelRate;
+        public Rational HorizontalSyncFrequency, VerticalSyncFrequency;
+        public Size2D ActiveSize, TotalSize;
+        public uint VideoStandard, ScanLineOrdering;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TargetMode { public VideoSignalInfo SignalInfo; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Rect { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct DesktopImageInfo
+    {
+        public PointL PathSourceSize;
+        public Rect DesktopImageRegion;
+        public Rect DesktopImageClip;
+    }
+
     [StructLayout(LayoutKind.Explicit, Size = 64)]
     internal struct ModeInfo
     {
@@ -46,6 +84,8 @@ internal static class CcdNative
         [FieldOffset(4)] public uint Id;
         [FieldOffset(8)] public Luid Adapter;
         [FieldOffset(16)] public SourceMode Source;
+        [FieldOffset(16)] public TargetMode Target;
+        [FieldOffset(16)] public DesktopImageInfo DesktopImage;
         // Gives the union its native UINT64 alignment, even when only reading source modes.
         [FieldOffset(16)] public ulong PixelRate;
     }
@@ -87,6 +127,10 @@ internal static class CcdNative
     [DllImport("user32.dll")]
     internal static extern int QueryDisplayConfig(uint flags, ref uint pathCount, [Out] PathInfo[] paths,
         ref uint modeCount, [Out] ModeInfo[] modes, nint topologyId);
+
+    [DllImport("user32.dll")]
+    internal static extern int SetDisplayConfig(uint pathCount, [In] PathInfo[] paths,
+        uint modeCount, [In] ModeInfo[] modes, uint flags);
 
     [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
     internal static extern int GetSourceName(ref SourceName request);
