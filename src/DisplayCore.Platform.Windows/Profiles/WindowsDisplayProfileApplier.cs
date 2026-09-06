@@ -1,9 +1,11 @@
 using System.ComponentModel;
 using DisplayCore.Application.Displays;
+using DisplayCore.Application.Diagnostics;
 using DisplayCore.Application.Profiles;
 using DisplayCore.Core.Displays;
 using DisplayCore.Core.Profiles;
 using DisplayCore.Platform.Windows.Displays;
+using Microsoft.Extensions.Logging;
 
 namespace DisplayCore.Platform.Windows.Profiles;
 
@@ -27,18 +29,19 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
     private readonly int _verificationAttempts;
     private readonly TimeSpan _verificationDelay;
     private readonly TimeSpan _recoveryTimeout;
-#if DEBUG
-    private int _debugRollbackAfterApplyInjected;
-#endif
+    private readonly ILogger<WindowsDisplayProfileApplier> _logger;
 
-    public WindowsDisplayProfileApplier() : this(new NativeCcdProfileApi(), new WindowsDisplayProvider(), TimeProvider.System,
-        DefaultVerificationAttempts, DefaultVerificationDelay, DefaultRecoveryTimeout) { }
-
-    internal WindowsDisplayProfileApplier(ICcdProfileApi api, IDisplayProvider verification, TimeProvider time)
-        : this(api, verification, time, DefaultVerificationAttempts, TimeSpan.Zero, DefaultRecoveryTimeout) { }
+    public WindowsDisplayProfileApplier(ILogger<WindowsDisplayProfileApplier>? logger = null)
+        : this(new NativeCcdProfileApi(), new WindowsDisplayProvider(), TimeProvider.System,
+            DefaultVerificationAttempts, DefaultVerificationDelay, DefaultRecoveryTimeout, logger) { }
 
     internal WindowsDisplayProfileApplier(ICcdProfileApi api, IDisplayProvider verification, TimeProvider time,
-        int verificationAttempts, TimeSpan verificationDelay, TimeSpan recoveryTimeout)
+        ILogger<WindowsDisplayProfileApplier>? logger = null)
+        : this(api, verification, time, DefaultVerificationAttempts, TimeSpan.Zero, DefaultRecoveryTimeout, logger) { }
+
+    internal WindowsDisplayProfileApplier(ICcdProfileApi api, IDisplayProvider verification, TimeProvider time,
+        int verificationAttempts, TimeSpan verificationDelay, TimeSpan recoveryTimeout,
+        ILogger<WindowsDisplayProfileApplier>? logger = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(verificationAttempts, 1);
         if (verificationDelay < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(verificationDelay));
@@ -49,17 +52,49 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
         _verificationAttempts = verificationAttempts;
         _verificationDelay = verificationDelay;
         _recoveryTimeout = recoveryTimeout;
+        _logger = FailureIsolatedLogger.Wrap(logger);
     }
 
     public async Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
-        CancellationToken cancellationToken = default)
+        DisplayProfileApplyContext context, CancellationToken cancellationToken = default)
+    {
+        var transactionId = context.TransactionId;
+        _logger.LogInformation(
+            "PROFILE txn={TransactionId} profile={ProfileName} profileId={ProfileId} enabledDisplays={EnabledDisplayCount} requested.",
+            transactionId, profile.Name, profile.Id, profile.Displays.Count(target => target.Enabled));
+        try
+        {
+            var result = await ApplyTransactionAsync(profile, knownDisplays, transactionId, cancellationToken);
+            _logger.Log(result.Status == ProfileApplyStatus.RollbackFailed ? LogLevel.Critical
+                    : result.Succeeded ? LogLevel.Information : LogLevel.Warning,
+                "PROFILE txn={TransactionId} outcome={Outcome}; nativeMutationAttempted={NativeMutationAttempted}; rollbackAttempted={RollbackAttempted}; rollbackSucceeded={RollbackSucceeded}; finalTopologyVerified={FinalTopologyVerified}.",
+                transactionId, result.Status, result.NativeMutationAttempted, result.RollbackAttempted,
+                result.RollbackSucceeded, result.FinalTopologyVerified);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception,
+                "PROFILE txn={TransactionId} outcome={Outcome}; nativeMutationAttempted={NativeMutationAttempted}; rollbackAttempted={RollbackAttempted}; rollbackSucceeded={RollbackSucceeded}; finalTopologyVerified={FinalTopologyVerified}.",
+                transactionId, "Exception", "unknown", "unknown", "unknown", "unknown");
+            throw;
+        }
+    }
+
+    private async Task<ProfileApplyResult> ApplyTransactionAsync(DisplayProfile profile,
+        IReadOnlyList<KnownDisplay> knownDisplays, string transactionId, CancellationToken cancellationToken)
     {
         var modelErrors = DisplayProfileValidator.Validate(profile);
         if (modelErrors.Count > 0) return BeforeMutation(ProfileApplyStatus.FailedBeforeMutation,
             "Requested profile is invalid.", modelErrors);
-        var preparation = Prepare(profile, knownDisplays, cancellationToken);
+        var preparation = Prepare(profile, knownDisplays, transactionId, cancellationToken);
         if (preparation.Configuration is null)
+        {
+            _logger.LogWarning("PROFILE txn={TransactionId} preflight failed with status {Status}: {Diagnostics}",
+                transactionId, preparation.Status, string.Join(" | ", preparation.Diagnostics));
             return BeforeMutation(preparation.Status, "Requested profile preflight failed.", preparation.Diagnostics);
+        }
+        _logger.LogDebug("PROFILE txn={TransactionId} preflight succeeded.", transactionId);
 
         DisplaySnapshot before;
         try
@@ -81,43 +116,56 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
         if (baseline.Profile is null)
             return BeforeMutation(ProfileApplyStatus.FailedBeforeMutation,
                 "A trustworthy rollback baseline could not be captured; requested profile was not applied.", baseline.Diagnostics);
+        _logger.LogInformation("PROFILE txn={TransactionId} rollback baseline captured with {ActiveDisplayCount} active displays.",
+            transactionId, baseline.Profile.Displays.Count(target => target.Enabled));
 
         var configuration = preparation.Configuration;
         int result;
+        _logger.LogDebug("CCD txn={TransactionId} requested SDC_VALIDATE starting; paths={PathCount}; modes={ModeCount}; flags=0x{Flags:X}.",
+            transactionId, configuration.Paths.Length, configuration.Modes.Length, ValidationFlags);
         try { result = _api.Set(configuration.Paths, configuration.Modes, ValidationFlags); }
         catch (Exception exception) when (exception is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
         {
+            _logger.LogError(exception, "CCD txn={TransactionId} requested SDC_VALIDATE was unavailable.", transactionId);
             return BeforeMutation(ProfileApplyStatus.FailedBeforeMutation,
                 "Requested topology failed native validation before mutation.", ["SetDisplayConfig validation was unavailable: " + exception.Message]);
         }
         if (result != 0)
+        {
+            _logger.LogError("CCD txn={TransactionId} requested SDC_VALIDATE failed; returnCode={ReturnCode}.",
+                transactionId, result);
             return BeforeMutation(ProfileApplyStatus.FailedBeforeMutation,
                 "Requested topology failed native validation before mutation.", [$"SetDisplayConfig validation failed: {Message(result)}"]);
+        }
+        _logger.LogInformation("CCD txn={TransactionId} requested SDC_VALIDATE succeeded; returnCode={ReturnCode}.",
+            transactionId, result);
         cancellationToken.ThrowIfCancellationRequested();
 
         // From this assignment onward, any outcome is treated as potentially mutating Windows.
         var mutationAttempted = true;
         try
         {
+            _logger.LogInformation("CCD txn={TransactionId} requested SDC_APPLY starting; flags=0x{Flags:X}.",
+                transactionId, ApplyFlags);
             result = _api.Set(configuration.Paths, configuration.Modes, ApplyFlags);
             if (result != 0)
-                return await RecoverAsync(baseline.Profile, knownDisplays,
+            {
+                _logger.LogWarning("CCD txn={TransactionId} requested SDC_APPLY returned uncertain error {ReturnCode}.",
+                    transactionId, result);
+                return await RecoverAsync(baseline.Profile, knownDisplays, transactionId,
                     $"SetDisplayConfig apply returned an uncertain failure: {Message(result)}");
+            }
+            _logger.LogInformation("CCD txn={TransactionId} requested SDC_APPLY succeeded; returnCode={ReturnCode}.",
+                transactionId, result);
 
-#if DEBUG
-            if (Environment.GetEnvironmentVariable("DISPLAYCORE_DEBUG_FORCE_ROLLBACK_AFTER_APPLY") == "1"
-                && Interlocked.CompareExchange(ref _debugRollbackAfterApplyInjected, 1, 0) == 0)
-                return await RecoverAsync(baseline.Profile, knownDisplays,
-                    "DEBUG fault injection: forcing rollback after successful requested native apply.");
-#endif
-
-            var verification = await VerifyWithRetriesAsync(profile, knownDisplays, cancellationToken);
+            var verification = await VerifyWithRetriesAsync(profile, knownDisplays, transactionId,
+                "requested", cancellationToken);
             if (verification.Status == ProfileApplyStatus.Applied)
                 return new(ProfileApplyStatus.Applied,
                     Summary("Requested profile applied and passed identity-based verification.", true, false, false,
                         "Requested topology verified.").Concat(verification.Diagnostics).ToArray(),
                     NativeMutationAttempted: true, FinalTopologyVerified: true);
-            return await RecoverAsync(baseline.Profile, knownDisplays,
+            return await RecoverAsync(baseline.Profile, knownDisplays, transactionId,
                 "Requested topology did not pass bounded post-apply verification.", verification.Diagnostics);
         }
         catch (Exception exception) when (mutationAttempted)
@@ -125,7 +173,7 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
             var kind = exception is OperationCanceledException
                 ? "Caller cancellation arrived after native mutation began."
                 : $"Unexpected failure after native mutation began: {exception.GetType().Name}: {exception.Message}";
-            return await RecoverAsync(baseline.Profile, knownDisplays, kind);
+            return await RecoverAsync(baseline.Profile, knownDisplays, transactionId, kind);
         }
     }
 
@@ -138,12 +186,21 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
     private sealed record RecoveryBaseline(DisplayProfile? Profile, IReadOnlyList<string> Diagnostics);
 
     private PreparationResult Prepare(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
-        CancellationToken cancellationToken)
+        string transactionId, CancellationToken cancellationToken)
     {
         CcdProfileTopology topology;
         try { topology = _api.Read(cancellationToken); }
         catch (DisplayDiscoveryException exception)
         { return new(null, ProfileApplyStatus.Unavailable, [exception.Message]); }
+        _logger.LogDebug("CCD txn={TransactionId} resolved current topology with {EndpointCount} physical endpoints and {RouteCount} routes.",
+            transactionId, topology.Endpoints.Count, topology.Endpoints.Sum(endpoint => endpoint.Routes.Length));
+        foreach (var endpoint in topology.Endpoints)
+        foreach (var route in endpoint.Routes)
+            _logger.LogDebug(
+                "CCD txn={TransactionId} route display={DisplayName}; sourceAdapter={SourceAdapter}; sourceId={SourceId}; targetAdapter={TargetAdapter}; targetId={TargetId}; active={Active}; available={Available}.",
+                transactionId, endpoint.Observation.Display.Name, route.Source.Adapter, route.Source.Id,
+                route.Target.Adapter, route.Target.Id, (route.Flags & CcdNative.PathActive) != 0,
+                route.Target.Available != 0);
 
         var matching = new DisplayIdentityMatcher().Reconcile(topology.Endpoints.Select(endpoint => endpoint.Observation).ToArray(),
             knownDisplays, _time.GetUtcNow());
@@ -165,6 +222,8 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
             if (indexes.Length != 1)
                 return new(null, ProfileApplyStatus.Ambiguous,
                     [$"Required display {target.DisplayId} matched multiple CCD targets."]);
+            _logger.LogDebug("PROFILE txn={TransactionId} identity preflight resolved displayCoreId={DisplayCoreId} to {DisplayName}.",
+                transactionId, target.DisplayId, topology.Endpoints[indexes[0]].Observation.Display.Name);
             selected.Add((target, topology.Endpoints[indexes[0]]));
         }
         if (!TrySelectRoutes(selected, out var routes, out var routeError))
@@ -212,7 +271,8 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
     }
 
     private async Task<ProfileApplyResult> VerifyWithRetriesAsync(DisplayProfile profile,
-        IReadOnlyList<KnownDisplay> known, CancellationToken cancellationToken)
+        IReadOnlyList<KnownDisplay> known, string transactionId, string phase,
+        CancellationToken cancellationToken)
     {
         ProfileApplyResult? last = null;
         for (var attempt = 1; attempt <= _verificationAttempts; attempt++)
@@ -220,11 +280,23 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
+                _logger.LogDebug("PROFILE txn={TransactionId} {Phase} verification attempt {Attempt}/{AttemptLimit} started.",
+                    transactionId, phase, attempt, _verificationAttempts);
                 last = Verify(profile, known, await _verification.GetDisplaysAsync(cancellationToken));
-                if (last.Status == ProfileApplyStatus.Applied) return last;
+                if (last.Status == ProfileApplyStatus.Applied)
+                {
+                    _logger.LogInformation("PROFILE txn={TransactionId} {Phase} verification attempt {Attempt} succeeded.",
+                        transactionId, phase, attempt);
+                    return last;
+                }
+                _logger.LogWarning("PROFILE txn={TransactionId} {Phase} verification attempt {Attempt} mismatched: {Diagnostics}",
+                    transactionId, phase, attempt, string.Join(" | ", last.Diagnostics));
             }
             catch (DisplayDiscoveryException exception)
             {
+                _logger.LogWarning(exception,
+                    "PROFILE txn={TransactionId} {Phase} verification attempt {Attempt} could not discover displays.",
+                    transactionId, phase, attempt);
                 last = new(ProfileApplyStatus.PartiallyApplied,
                     [$"Post-apply discovery attempt {attempt} failed: {exception.Message}"]);
             }
@@ -235,35 +307,57 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
     }
 
     private async Task<ProfileApplyResult> RecoverAsync(DisplayProfile baseline, IReadOnlyList<KnownDisplay> known,
-        string requestedFailure, IReadOnlyList<string>? requestedDiagnostics = null)
+        string transactionId, string requestedFailure, IReadOnlyList<string>? requestedDiagnostics = null)
     {
         using var recovery = new CancellationTokenSource(_recoveryTimeout);
         var diagnostics = new List<string>();
         if (requestedDiagnostics is not null) diagnostics.AddRange(requestedDiagnostics);
+        _logger.LogWarning("RECOVERY txn={TransactionId} started: {Reason}", transactionId, requestedFailure);
         try
         {
-            var preparation = Prepare(baseline, known, recovery.Token);
+            var preparation = Prepare(baseline, known, transactionId, recovery.Token);
             if (preparation.Configuration is null)
                 return RecoveryFailed(requestedFailure, diagnostics.Concat(preparation.Diagnostics),
                     "Rollback could not resolve and construct the previous topology from fresh CCD routes.");
             var configuration = preparation.Configuration;
+            _logger.LogDebug("RECOVERY txn={TransactionId} fresh CCD routes resolved; paths={PathCount}; modes={ModeCount}.",
+                transactionId, configuration.Paths.Length, configuration.Modes.Length);
+            _logger.LogDebug("CCD txn={TransactionId} rollback SDC_VALIDATE starting; flags=0x{Flags:X}.",
+                transactionId, ValidationFlags);
             var result = _api.Set(configuration.Paths, configuration.Modes, ValidationFlags);
             if (result != 0)
+            {
+                _logger.LogError("CCD txn={TransactionId} rollback SDC_VALIDATE failed; returnCode={ReturnCode}.",
+                    transactionId, result);
                 return RecoveryFailed(requestedFailure, diagnostics,
                     $"Rollback SetDisplayConfig validation failed: {Message(result)}");
+            }
+            _logger.LogInformation("CCD txn={TransactionId} rollback SDC_VALIDATE succeeded; returnCode={ReturnCode}.",
+                transactionId, result);
             recovery.Token.ThrowIfCancellationRequested();
             try
             {
+                _logger.LogInformation("CCD txn={TransactionId} rollback SDC_APPLY starting; flags=0x{Flags:X}.",
+                    transactionId, ApplyFlags);
                 result = _api.Set(configuration.Paths, configuration.Modes, ApplyFlags);
                 if (result != 0)
+                {
+                    _logger.LogWarning("CCD txn={TransactionId} rollback SDC_APPLY returned uncertain error {ReturnCode}.",
+                        transactionId, result);
                     diagnostics.Add($"Rollback SetDisplayConfig apply reported an uncertain failure: {Message(result)}");
+                }
+                else
+                    _logger.LogInformation("CCD txn={TransactionId} rollback SDC_APPLY succeeded; returnCode={ReturnCode}.",
+                        transactionId, result);
             }
             catch (Exception exception)
             {
+                _logger.LogWarning(exception, "CCD txn={TransactionId} rollback SDC_APPLY threw an uncertain failure.",
+                    transactionId);
                 diagnostics.Add(
                     $"Rollback SetDisplayConfig apply threw an uncertain failure ({exception.GetType().Name}): {exception.Message}");
             }
-            var verified = await VerifyWithRetriesAsync(baseline, known, recovery.Token);
+            var verified = await VerifyWithRetriesAsync(baseline, known, transactionId, "rollback", recovery.Token);
             if (verified.Status != ProfileApplyStatus.Applied)
                 return RecoveryFailed(requestedFailure, diagnostics.Concat(verified.Diagnostics),
                     "Rollback apply was attempted, but the previous topology could not be verified.");
@@ -275,6 +369,8 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
         }
         catch (Exception exception)
         {
+            _logger.LogError(exception, "RECOVERY txn={TransactionId} failed before the baseline could be verified.",
+                transactionId);
             return RecoveryFailed(requestedFailure, diagnostics,
                 $"Rollback failed with {exception.GetType().Name}: {exception.Message}");
         }

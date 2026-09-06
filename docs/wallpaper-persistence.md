@@ -107,4 +107,4 @@ Final solution checks: `dotnet restore DisplayCore.sln` succeeded; `dotnet build
 
 ### Diagnostics
 
-Tracing is opt-in for development: set `DISPLAYCORE_WALLPAPER_TRACE` to an absolute JSON-lines file path before launching the app. Records include native and bounded follow-up callbacks, discovery start, identity resolution, mapping readiness, decisions, current/saved paths, and operation state. It is off by default, contains local device/path information, and is intended for short validation sessions; local trace files under `artifacts/` remain ignored. This is diagnostic instrumentation, not a logging framework.
+Detailed reconciliation decisions remain available through the in-memory `IWallpaperDecisionSink` abstraction for focused automated tests. Production diagnostics use the centralized local logger described in `diagnostic-logging.md`.

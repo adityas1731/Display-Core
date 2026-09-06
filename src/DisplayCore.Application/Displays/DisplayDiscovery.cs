@@ -1,4 +1,6 @@
 using DisplayCore.Core.Displays;
+using DisplayCore.Application.Diagnostics;
+using Microsoft.Extensions.Logging;
 
 namespace DisplayCore.Application.Displays;
 
@@ -44,12 +46,15 @@ public sealed class DisplayDiscoveryService : IDisposable
     private readonly IDisplayChangeSource _changes;
     private readonly Timer _debounce;
     private readonly object _gate = new();
+    private readonly ILogger<DisplayDiscoveryService> _logger;
     private bool _disposed;
 
-    public DisplayDiscoveryService(IDisplayProvider provider, IDisplayChangeSource changes)
+    public DisplayDiscoveryService(IDisplayProvider provider, IDisplayChangeSource changes,
+        ILogger<DisplayDiscoveryService>? logger = null)
     {
         _provider = provider;
         _changes = changes;
+        _logger = FailureIsolatedLogger.Wrap(logger);
         _debounce = new Timer(OnDebouncedChange);
         _changes.Changed += OnChanged;
     }
@@ -58,15 +63,30 @@ public sealed class DisplayDiscoveryService : IDisposable
 
     public async Task<DisplaySnapshot> RefreshAsync(CancellationToken cancellationToken = default)
     {
+        _logger.LogDebug("Display discovery started.");
         var convergence = _changes as IDisplayConvergenceSource;
         convergence?.BeginConvergence();
-        var snapshot = await _provider.GetDisplaysAsync(cancellationToken);
-        convergence?.Reconciled(snapshot);
-        return snapshot;
+        try
+        {
+            var snapshot = await _provider.GetDisplaysAsync(cancellationToken);
+            convergence?.Reconciled(snapshot);
+            _logger.LogDebug("Display discovery completed with {ActiveDisplayCount} active displays and {WarningCount} warnings.",
+                snapshot.Displays.Count(display => display.Display.IsActive), snapshot.Warnings.Count);
+            if (snapshot.Warnings.Count > 0)
+                _logger.LogWarning("Display discovery completed with {WarningCount} warnings; component diagnostics contain details.",
+                    snapshot.Warnings.Count);
+            return snapshot;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "Display discovery failed.");
+            throw;
+        }
     }
 
     private void OnChanged(object? sender, EventArgs args)
     {
+        _logger.LogDebug("Relevant display or wallpaper notification received; scheduling debounced discovery.");
         lock (_gate)
         {
             if (!_disposed) _debounce.Change(500, Timeout.Infinite);

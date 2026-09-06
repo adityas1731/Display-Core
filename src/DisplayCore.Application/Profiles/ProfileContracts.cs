@@ -26,6 +26,9 @@ public sealed record ProfileApplyResult(
     public bool Succeeded => Status == ProfileApplyStatus.Applied && FinalTopologyVerified;
 }
 
+/// <summary>Application-owned, diagnostic-only context for one profile-apply request.</summary>
+public sealed record DisplayProfileApplyContext(string TransactionId);
+
 public interface IDisplayProfileStore
 {
     Task<IDisplayProfileStoreSession> OpenAsync(CancellationToken cancellationToken = default);
@@ -40,6 +43,7 @@ public interface IDisplayProfileStoreSession : IAsyncDisposable
 public interface IDisplayProfileApplier
 {
     Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
+        DisplayProfileApplyContext context,
         CancellationToken cancellationToken = default);
 }
 

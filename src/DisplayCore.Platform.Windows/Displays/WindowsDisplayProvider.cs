@@ -1,16 +1,25 @@
 using System.ComponentModel;
 using DisplayCore.Application.Displays;
+using DisplayCore.Application.Diagnostics;
 using DisplayCore.Core.Displays;
+using Microsoft.Extensions.Logging;
 
 namespace DisplayCore.Platform.Windows.Displays;
 
 public sealed class WindowsDisplayProvider : IDisplayProvider
 {
-    public Task<DisplaySnapshot> GetDisplaysAsync(CancellationToken cancellationToken = default)
-        => Task.Run(() => Enumerate(cancellationToken), cancellationToken);
+    private readonly ILogger<WindowsDisplayProvider> _logger;
 
-    private static DisplaySnapshot Enumerate(CancellationToken cancellationToken)
+    public WindowsDisplayProvider(ILogger<WindowsDisplayProvider>? logger = null) =>
+        _logger = FailureIsolatedLogger.Wrap(logger);
+
+    public Task<DisplaySnapshot> GetDisplaysAsync(CancellationToken cancellationToken = default)
+        => Task.Run(() => Enumerate(_logger, cancellationToken), cancellationToken);
+
+    private static DisplaySnapshot Enumerate(ILogger logger, CancellationToken cancellationToken)
     {
+        logger.LogDebug("Native CCD display discovery started with QueryDisplayConfig flags 0x{QueryFlags:X}.",
+            CcdNative.QueryFlags);
         // Buffer counts can change between these calls. Bound retries to avoid hanging during churn.
         for (var attempt = 0; attempt < 5; attempt++)
         {
@@ -24,6 +33,7 @@ public sealed class WindowsDisplayProvider : IDisplayProvider
             if (result == CcdNative.InsufficientBuffer) continue;
             Check(result, "QueryDisplayConfig");
             Array.Resize(ref modes, checked((int)modeCount));
+            logger.LogDebug("QueryDisplayConfig returned {PathCount} paths and {ModeCount} modes.", pathCount, modeCount);
             var entries = new List<DisplayEntry>();
             var warnings = new List<string>();
             var desktopMonitors = DesktopMonitors.Read();
@@ -101,6 +111,9 @@ public sealed class WindowsDisplayProvider : IDisplayProvider
                 });
             }
             // Mirrored targets deliberately remain separate, even when they share a source.
+            logger.LogDebug("Native CCD discovery completed with {ActiveDisplayCount} active displays and {WarningCount} warnings.",
+                entries.Count, warnings.Count);
+            foreach (var warning in warnings) logger.LogWarning("Display discovery warning: {Warning}", warning);
             return new(DateTimeOffset.Now, entries.AsReadOnly(), warnings.AsReadOnly());
         }
         throw new DisplayDiscoveryException("Display topology kept changing during discovery (five buffer retries). Wait a moment and refresh.");

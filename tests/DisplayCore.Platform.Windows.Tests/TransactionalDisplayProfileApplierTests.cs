@@ -4,6 +4,7 @@ using DisplayCore.Core.Displays;
 using DisplayCore.Core.Profiles;
 using DisplayCore.Platform.Windows.Displays;
 using DisplayCore.Platform.Windows.Profiles;
+using Microsoft.Extensions.Logging;
 
 namespace DisplayCore.Platform.Windows.Tests;
 
@@ -13,6 +14,39 @@ public sealed class TransactionalDisplayProfileApplierTests
     private static readonly DisplayIdentity Identity = DisplayIdentity.Create();
     private static readonly DisplayIdentityEvidence Evidence = new()
         { Manufacturer = "DEL", Product = "TXN", SerialNumber = "ONE" };
+
+    [TestMethod]
+    public async Task Throwing_logger_cannot_prevent_requested_validation_apply_or_success_result()
+    {
+        var api = new Api([Topology(Endpoint(Evidence))]);
+        var verification = new Verification(Baseline(), RequestedObservation());
+
+        var result = await Applier(api, verification, logger: new ThrowingLogger<WindowsDisplayProfileApplier>())
+            .ApplyAsync(Requested(), [Known(Identity, Evidence)]);
+
+        Assert.IsTrue(result.Succeeded);
+        Assert.AreEqual(ProfileApplyStatus.Applied, result.Status);
+        Assert.AreEqual(2, api.Calls.Count);
+        Assert.IsTrue((api.Calls[0].Flags & CcdNative.Validate) != 0);
+        Assert.IsTrue((api.Calls[1].Flags & CcdNative.Apply) != 0);
+    }
+
+    [TestMethod]
+    public async Task Throwing_logger_cannot_interrupt_or_duplicate_verified_rollback()
+    {
+        var bad = Baseline() with { Display = Baseline().Display with { Resolution = new(1280, 720) } };
+        var api = new Api([Topology(Endpoint(Evidence))]);
+        var verification = new Verification(Baseline(), bad, bad, bad, Baseline());
+
+        var result = await Applier(api, verification, logger: new ThrowingLogger<WindowsDisplayProfileApplier>())
+            .ApplyAsync(Requested(), [Known(Identity, Evidence)]);
+
+        Assert.AreEqual(ProfileApplyStatus.RolledBack, result.Status);
+        Assert.IsTrue(result.RollbackSucceeded);
+        Assert.IsTrue(result.FinalTopologyVerified);
+        Assert.AreEqual(4, api.Calls.Count,
+            "Requested validate/apply and exactly one rollback validate/apply were expected.");
+    }
 
     [TestMethod]
     public async Task Apply_return_failure_is_not_success_and_restores_verified_baseline()
@@ -47,45 +81,25 @@ public sealed class TransactionalDisplayProfileApplierTests
     }
 
     [TestMethod]
-    [DoNotParallelize]
-    public async Task Debug_force_rollback_after_apply_is_one_shot_and_uses_existing_recovery_path()
+    public async Task Transaction_correlation_id_is_stable_through_apply_verification_rollback_and_final_outcome()
     {
-        const string variable = "DISPLAYCORE_DEBUG_FORCE_ROLLBACK_AFTER_APPLY";
-        var previous = Environment.GetEnvironmentVariable(variable);
-        try
-        {
-            Environment.SetEnvironmentVariable(variable, "1");
-            var requestedDisplay = Entry(Evidence, true, new(0, 0), new(1080, 1920),
-                new(60000, 1000), DisplayOrientation.PortraitFlipped);
-            var verification = new Verification(Baseline(), Baseline(), Baseline(), requestedDisplay);
-            var api = new Api([Topology(Endpoint(Evidence))]);
-            var applier = Applier(api, verification);
+        var bad = Baseline() with { Display = Baseline().Display with { Resolution = new(1280, 720) } };
+        var verification = new Verification(Baseline(), bad, bad, bad, Baseline());
+        var api = new Api([Topology(Endpoint(Evidence))]);
+        var logger = new RecordingLogger<WindowsDisplayProfileApplier>();
 
-            var rolledBack = await applier.ApplyAsync(Requested(), [Known(Identity, Evidence)]);
+        var result = await Applier(api, verification, logger: logger)
+            .ApplyAsync(Requested(), [Known(Identity, Evidence)]);
 
-            Assert.AreEqual(ProfileApplyStatus.RolledBack, rolledBack.Status);
-            Assert.IsTrue(rolledBack.NativeMutationAttempted);
-            Assert.IsTrue(rolledBack.RollbackAttempted);
-            Assert.IsTrue(rolledBack.RollbackSucceeded);
-            Assert.IsTrue(rolledBack.FinalTopologyVerified);
-            Assert.IsFalse(rolledBack.Succeeded);
-            Assert.IsTrue(rolledBack.Diagnostics.Any(item => item.Contains(
-                "DEBUG fault injection: forcing rollback after successful requested native apply.")));
-            Assert.AreEqual(2, verification.Calls);
-            Assert.AreEqual(4, api.Calls.Count);
-            AssertRollbackFlags(api);
-
-            var subsequent = await applier.ApplyAsync(Requested(), [Known(Identity, Evidence)]);
-
-            Assert.AreEqual(ProfileApplyStatus.Applied, subsequent.Status);
-            Assert.IsTrue(subsequent.Succeeded);
-            Assert.AreEqual(4, verification.Calls);
-            Assert.AreEqual(6, api.Calls.Count);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(variable, previous);
-        }
+        Assert.AreEqual(ProfileApplyStatus.RolledBack, result.Status);
+        var transactionIds = logger.Entries.Select(entry => entry.Properties.GetValueOrDefault("TransactionId"))
+            .Where(value => value is not null).Distinct().ToArray();
+        Assert.AreEqual(1, transactionIds.Length);
+        var messages = string.Join(Environment.NewLine, logger.Entries.Select(entry => entry.Message));
+        StringAssert.Contains(messages, "requested");
+        StringAssert.Contains(messages, "verification attempt");
+        StringAssert.Contains(messages, "RECOVERY");
+        StringAssert.Contains(messages, "outcome=RolledBack");
     }
 
     [TestMethod]
@@ -334,9 +348,9 @@ public sealed class TransactionalDisplayProfileApplierTests
     }
 
     private static WindowsDisplayProfileApplier Applier(Api api, IDisplayProvider verification,
-        TimeSpan? recoveryTimeout = null) =>
+        TimeSpan? recoveryTimeout = null, ILogger<WindowsDisplayProfileApplier>? logger = null) =>
         new(api, verification, TimeProvider.System, 3, TimeSpan.Zero,
-            recoveryTimeout ?? TimeSpan.FromSeconds(2));
+            recoveryTimeout ?? TimeSpan.FromSeconds(2), logger);
 
     private static DisplayProfile Requested()
     {
@@ -347,6 +361,9 @@ public sealed class TransactionalDisplayProfileApplierTests
 
     private static DisplayEntry Baseline() => Entry(Evidence, true, new(0, 0), new(1920, 1080),
         new(60, 1), DisplayOrientation.Landscape);
+
+    private static DisplayEntry RequestedObservation() => Entry(Evidence, true, new(0, 0), new(1080, 1920),
+        new(60000, 1000), DisplayOrientation.PortraitFlipped);
 
     private static DisplayEntry Entry(DisplayIdentityEvidence evidence, bool primary, DesktopPosition position,
         DisplayResolution resolution, RefreshRate refresh, DisplayOrientation orientation)
@@ -467,5 +484,37 @@ public sealed class TransactionalDisplayProfileApplierTests
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             throw new AssertFailedException("Recovery verification did not observe its bounded cancellation token.");
         }
+    }
+
+    private sealed class RecordingLogger<T> : ILogger<T>
+    {
+        public List<(string Message, Dictionary<string, object?> Properties)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => Scope.Instance;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            var properties = state is IEnumerable<KeyValuePair<string, object?>> values
+                ? values.ToDictionary(pair => pair.Key, pair => pair.Value)
+                : [];
+            Entries.Add((formatter(state, exception), properties));
+        }
+
+        private sealed class Scope : IDisposable
+        {
+            public static readonly Scope Instance = new();
+            public void Dispose() { }
+        }
+    }
+
+    private sealed class ThrowingLogger<T> : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull =>
+            throw new InvalidOperationException("BeginScope logging fixture");
+        public bool IsEnabled(LogLevel logLevel) => throw new InvalidOperationException("IsEnabled logging fixture");
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => throw new InvalidOperationException("Log logging fixture");
     }
 }

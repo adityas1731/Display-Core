@@ -1,4 +1,6 @@
 using DisplayCore.Application.Displays;
+using DisplayCore.Application.Diagnostics;
+using Microsoft.Extensions.Logging;
 
 namespace DisplayCore.Application.Wallpapers;
 
@@ -20,19 +22,21 @@ public sealed class WallpaperRefreshSource : IDisplayChangeSource, IDisplayConve
     private readonly int _maximumFollowups;
     private readonly Timer _followup;
     private readonly object _gate = new();
+    private readonly ILogger<WallpaperRefreshSource> _logger;
     private long _windowStarted;
     private int _followups;
     private int _stableObservations;
     private bool _active;
     private bool _disposed;
 
-    public WallpaperRefreshSource(IDisplayChangeSource native, IWallpaperDecisionSink? decisions = null)
+    public WallpaperRefreshSource(IDisplayChangeSource native, IWallpaperDecisionSink? decisions = null,
+        ILogger<WallpaperRefreshSource>? logger = null)
         : this(native, decisions, TimeProvider.System, InitialFollowupDelay, FollowupInterval,
-            MinimumConvergenceWindow, RequiredStableObservations, MaximumFollowups) { }
+            MinimumConvergenceWindow, RequiredStableObservations, MaximumFollowups, logger) { }
 
     internal WallpaperRefreshSource(IDisplayChangeSource native, IWallpaperDecisionSink? decisions, TimeProvider time,
         TimeSpan initialDelay, TimeSpan followupInterval, TimeSpan minimumWindow,
-        int requiredStableObservations, int maximumFollowups)
+        int requiredStableObservations, int maximumFollowups, ILogger<WallpaperRefreshSource>? logger = null)
     {
         if (initialDelay <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(initialDelay));
         if (followupInterval <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(followupInterval));
@@ -47,6 +51,7 @@ public sealed class WallpaperRefreshSource : IDisplayChangeSource, IDisplayConve
         _minimumWindow = minimumWindow;
         _requiredStableObservations = requiredStableObservations;
         _maximumFollowups = maximumFollowups;
+        _logger = FailureIsolatedLogger.Wrap(logger);
         _followup = new Timer(_ => OnFollowup());
         native.Changed += OnNativeChanged;
     }
@@ -65,6 +70,7 @@ public sealed class WallpaperRefreshSource : IDisplayChangeSource, IDisplayConve
 
     private void StartConvergence()
     {
+        _logger.LogInformation("Bounded wallpaper convergence started.");
         _active = true;
         _windowStarted = _time.GetTimestamp();
         _followups = 0;
@@ -114,6 +120,9 @@ public sealed class WallpaperRefreshSource : IDisplayChangeSource, IDisplayConve
             {
                 _active = false;
                 _followup.Change(Timeout.Infinite, Timeout.Infinite);
+                _logger.LogInformation(
+                    "Bounded wallpaper convergence completed after {FollowupCount} follow-ups and {StableObservationCount} stable observations.",
+                    _followups, _stableObservations);
                 WriteDecision("Convergence complete; follow-up scheduling stopped.");
             }
         }
@@ -122,6 +131,7 @@ public sealed class WallpaperRefreshSource : IDisplayChangeSource, IDisplayConve
     private void RaiseChanged(string reason)
     {
         lock (_gate) { if (_disposed) return; }
+        _logger.LogDebug("Wallpaper refresh requested: {Reason}", reason);
         WriteDecision(reason);
         Changed?.Invoke(this, EventArgs.Empty);
     }

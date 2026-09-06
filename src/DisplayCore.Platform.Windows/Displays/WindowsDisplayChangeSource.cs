@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using DisplayCore.Application.Displays;
+using DisplayCore.Application.Diagnostics;
+using Microsoft.Extensions.Logging;
 
 namespace DisplayCore.Platform.Windows.Displays;
 
@@ -8,11 +10,13 @@ public sealed class WindowsDisplayChangeSource : IDisplayChangeSource
 {
     private readonly nint _window;
     private readonly SubclassProc _callback;
+    private readonly ILogger<WindowsDisplayChangeSource> _logger;
     private bool _attached;
 
-    public WindowsDisplayChangeSource(nint window)
+    public WindowsDisplayChangeSource(nint window, ILogger<WindowsDisplayChangeSource>? logger = null)
     {
         _window = window;
+        _logger = FailureIsolatedLogger.Wrap(logger);
         _callback = WindowProc;
         if (!SetWindowSubclass(window, _callback, 1, 0))
             throw new DisplayDiscoveryException("Could not subscribe to Windows display-change messages.");
@@ -26,7 +30,11 @@ public sealed class WindowsDisplayChangeSource : IDisplayChangeSource
         // WM_DISPLAYCHANGE; WM_DEVICECHANGE with DEVNODES_CHANGED / arrival / removal.
         var setting = message == 0x001a && lParam != 0 ? Marshal.PtrToStringUni(lParam) : null;
         if (IsRelevantMessage(message, wParam, setting))
+        {
+            _logger.LogDebug("Relevant Windows display notification received: message=0x{Message:X}; wParam=0x{WParam:X}.",
+                message, wParam);
             Changed?.Invoke(this, EventArgs.Empty);
+        }
         if (message == 0x0082) Dispose(); // WM_NCDESTROY
         return DefSubclassProc(hwnd, message, wParam, lParam);
     }

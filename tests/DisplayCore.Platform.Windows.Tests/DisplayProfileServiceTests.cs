@@ -2,6 +2,7 @@ using DisplayCore.Application.Displays;
 using DisplayCore.Application.Profiles;
 using DisplayCore.Core.Displays;
 using DisplayCore.Core.Profiles;
+using Microsoft.Extensions.Logging;
 
 namespace DisplayCore.Platform.Windows.Tests;
 
@@ -50,6 +51,29 @@ public sealed class DisplayProfileServiceTests
         Assert.IsTrue(result.Succeeded);
         Assert.AreEqual(Identity, applier.Profile!.Displays.Single().DisplayId);
         Assert.AreEqual(1, transitions.Before); Assert.AreEqual(1, transitions.After);
+    }
+
+    [TestMethod]
+    public async Task Apply_creates_correlation_at_application_boundary_and_logs_complete_final_state()
+    {
+        var store = new Store(); var applier = new Applier(); var logger = new RecordingLogger<DisplayProfileService>();
+        var service = new DisplayProfileService(new Displays(), store, applier, new Transitions(), logger: logger);
+        var profile = await service.CaptureAsync("Main");
+
+        var result = await service.ApplyAsync(profile.Id);
+
+        Assert.IsTrue(result.Succeeded);
+        Assert.IsNotNull(applier.Context);
+        var transactionEntries = logger.Entries.Where(entry => entry.ContainsKey("TransactionId")).ToArray();
+        Assert.IsTrue(transactionEntries.Length >= 4);
+        Assert.IsTrue(transactionEntries.All(entry =>
+            Equals(applier.Context.TransactionId, entry["TransactionId"])));
+        var final = transactionEntries.Last();
+        Assert.AreEqual(ProfileApplyStatus.Applied, final["Outcome"]);
+        Assert.AreEqual(false, final["NativeMutationAttempted"]);
+        Assert.AreEqual(false, final["RollbackAttempted"]);
+        Assert.AreEqual(false, final["RollbackSucceeded"]);
+        Assert.AreEqual(true, final["FinalTopologyVerified"]);
     }
 
     [TestMethod]
@@ -161,28 +185,30 @@ public sealed class DisplayProfileServiceTests
     private sealed class Applier : IDisplayProfileApplier
     {
         public DisplayProfile? Profile;
+        public DisplayProfileApplyContext? Context;
         public Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
-            CancellationToken cancellationToken = default)
-        { Profile = profile; return Task.FromResult(new ProfileApplyResult(ProfileApplyStatus.Applied, ["ok"],
+            DisplayProfileApplyContext context, CancellationToken cancellationToken = default)
+        { Profile = profile; Context = context; return Task.FromResult(new ProfileApplyResult(ProfileApplyStatus.Applied, ["ok"],
             FinalTopologyVerified: true)); }
     }
 
     private sealed class ThrowingApplier(Exception exception) : IDisplayProfileApplier
     {
         public Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
-            CancellationToken cancellationToken = default) => Task.FromException<ProfileApplyResult>(exception);
+            DisplayProfileApplyContext context, CancellationToken cancellationToken = default) =>
+            Task.FromException<ProfileApplyResult>(exception);
     }
 
     private sealed class ResultApplier(ProfileApplyResult result) : IDisplayProfileApplier
     {
         public Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
-            CancellationToken cancellationToken = default) => Task.FromResult(result);
+            DisplayProfileApplyContext context, CancellationToken cancellationToken = default) => Task.FromResult(result);
     }
 
     private sealed class CancelingApplier(CancellationTokenSource cancellation) : IDisplayProfileApplier
     {
         public Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
-            CancellationToken cancellationToken = default)
+            DisplayProfileApplyContext context, CancellationToken cancellationToken = default)
         {
             cancellation.Cancel();
             cancellationToken.ThrowIfCancellationRequested();
@@ -195,5 +221,17 @@ public sealed class DisplayProfileServiceTests
         public int Before, After;
         public void BeginProfileTransition() => Before++;
         public void BeginPostApplyConvergence() => After++;
+    }
+
+    private sealed class RecordingLogger<T> : ILogger<T>
+    {
+        public List<Dictionary<string, object?>> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Add(
+                state is IEnumerable<KeyValuePair<string, object?>> values
+                    ? values.ToDictionary(pair => pair.Key, pair => pair.Value)
+                    : []);
     }
 }

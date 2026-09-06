@@ -12,6 +12,7 @@ namespace DisplayCore.Platform.Windows.Tests;
 public sealed class WindowsDisplayProfileApplierTests
 {
     private static readonly DisplayIdentity Identity = DisplayIdentity.Create();
+    private static readonly DisplayProfileApplyContext Context = new("test-txn");
     private static readonly DisplayIdentityEvidence Evidence = new()
         { Manufacturer = "DEL", Product = "A1", SerialNumber = "UNIQUE" };
 
@@ -21,7 +22,7 @@ public sealed class WindowsDisplayProfileApplierTests
         var api = new Api([Endpoint(Evidence)]); var profile = Profile();
         var mismatch = MatchingDisplay() with { Display = MatchingDisplay().Display with { Resolution = new(1920, 1080) } };
         var result = await new WindowsDisplayProfileApplier(api, new Verification([mismatch], [MatchingDisplay()]), TimeProvider.System)
-            .ApplyAsync(profile, [Known()], default);
+            .ApplyAsync(profile, [Known()], Context, default);
 
         Assert.AreEqual(ProfileApplyStatus.Applied, result.Status);
         Assert.IsTrue(result.Succeeded);
@@ -43,7 +44,7 @@ public sealed class WindowsDisplayProfileApplierTests
     {
         var api = new Api([Endpoint(Evidence)]);
         var result = await new WindowsDisplayProfileApplier(api, new Verification([MatchingDisplay()]), TimeProvider.System)
-            .ApplyAsync(Profile(), [Known()], default);
+            .ApplyAsync(Profile(), [Known()], Context, default);
         Assert.AreEqual(ProfileApplyStatus.Applied, result.Status);
         Assert.IsTrue(result.Succeeded);
         Assert.IsFalse(result.NativeMutationAttempted);
@@ -78,7 +79,7 @@ public sealed class WindowsDisplayProfileApplierTests
         var api = new Api(endpoints);
 
         var result = await new WindowsDisplayProfileApplier(api, new Verification(before, after), TimeProvider.System)
-            .ApplyAsync(profile, known, default);
+            .ApplyAsync(profile, known, Context, default);
 
         Assert.AreEqual(ProfileApplyStatus.Applied, result.Status);
         var validation = api.Calls[0];
@@ -113,7 +114,7 @@ public sealed class WindowsDisplayProfileApplierTests
         var mismatch = MatchingDisplay() with { Display = MatchingDisplay().Display with { Resolution = new(1920, 1080) } };
 
         var result = await new WindowsDisplayProfileApplier(api, new Verification([mismatch], [MatchingDisplay()]), TimeProvider.System)
-            .ApplyAsync(Profile(), [Known()], default);
+            .ApplyAsync(Profile(), [Known()], Context, default);
 
         Assert.AreEqual(ProfileApplyStatus.Applied, result.Status);
         Assert.AreEqual(11u, api.Calls[0].Paths.Single().Source.Id);
@@ -150,7 +151,7 @@ public sealed class WindowsDisplayProfileApplierTests
         var api = new Api([first, second]);
 
         var result = await new WindowsDisplayProfileApplier(api, new Verification([]), TimeProvider.System)
-            .ApplyAsync(profile, known, default);
+            .ApplyAsync(profile, known, Context, default);
 
         Assert.AreEqual(ProfileApplyStatus.FailedBeforeMutation, result.Status);
         Assert.IsTrue(result.Diagnostics.Any(item => item.Contains("collision-free")));
@@ -163,7 +164,7 @@ public sealed class WindowsDisplayProfileApplierTests
         var api = new Api([Endpoint(Evidence)]) { Results = new Queue<int>([87]) };
         var result = await new WindowsDisplayProfileApplier(api, new Verification([MatchingDisplay() with
             { Display = MatchingDisplay().Display with { Resolution = new(1920, 1080) } }]), TimeProvider.System)
-            .ApplyAsync(Profile(), [Known()], default);
+            .ApplyAsync(Profile(), [Known()], Context, default);
         Assert.AreEqual(ProfileApplyStatus.FailedBeforeMutation, result.Status);
         Assert.AreEqual(1, api.Calls.Count);
     }
@@ -173,7 +174,7 @@ public sealed class WindowsDisplayProfileApplierTests
     {
         var mismatched = MatchingDisplay() with { Display = MatchingDisplay().Display with { Resolution = new(1920, 1080) } };
         var result = await new WindowsDisplayProfileApplier(new Api([Endpoint(Evidence)]), new Verification([mismatched]), TimeProvider.System)
-            .ApplyAsync(Profile(), [Known()], default);
+            .ApplyAsync(Profile(), [Known()], Context, default);
         Assert.AreEqual(ProfileApplyStatus.RolledBack, result.Status);
         Assert.IsFalse(result.Succeeded);
         Assert.IsTrue(result.RollbackSucceeded);
@@ -185,7 +186,7 @@ public sealed class WindowsDisplayProfileApplierTests
     {
         var api = new Api([]);
         var result = await new WindowsDisplayProfileApplier(api, new Verification([MatchingDisplay()]), TimeProvider.System)
-            .ApplyAsync(Profile(), [Known()], default);
+            .ApplyAsync(Profile(), [Known()], Context, default);
         Assert.AreEqual(ProfileApplyStatus.Unavailable, result.Status);
         Assert.AreEqual(0, api.Calls.Count);
     }
@@ -195,7 +196,7 @@ public sealed class WindowsDisplayProfileApplierTests
     {
         var api = new Api([Endpoint(Evidence, 1), Endpoint(Evidence, 2)]);
         var result = await new WindowsDisplayProfileApplier(api, new Verification([MatchingDisplay()]), TimeProvider.System)
-            .ApplyAsync(Profile(), [Known()], default);
+            .ApplyAsync(Profile(), [Known()], Context, default);
         Assert.AreEqual(ProfileApplyStatus.Ambiguous, result.Status);
         Assert.AreEqual(0, api.Calls.Count);
     }

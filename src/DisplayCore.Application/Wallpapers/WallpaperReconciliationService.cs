@@ -1,13 +1,16 @@
 using System.Text.Json;
 using DisplayCore.Application.Displays;
+using DisplayCore.Application.Diagnostics;
 using DisplayCore.Core.Displays;
 using DisplayCore.Core.Wallpapers;
+using Microsoft.Extensions.Logging;
 
 namespace DisplayCore.Application.Wallpapers;
 
 /// <summary>Serial reconciliation. Topology epochs protect saved intent; confirmed stable observations capture manual changes.</summary>
 public sealed class WallpaperReconciliationService(IDisplayProvider discovery, IWallpaperProvider wallpapers,
-    IWallpaperStore store, TimeProvider? timeProvider = null, IWallpaperDecisionSink? decisions = null) : IDisplayProvider
+    IWallpaperStore store, TimeProvider? timeProvider = null, IWallpaperDecisionSink? decisions = null,
+    ILogger<WallpaperReconciliationService>? logger = null) : IDisplayProvider
 {
     private const int RequiredConvergedReads = 3;
     private const int RequiredManualReads = 2;
@@ -22,6 +25,7 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
     private bool _protectingTopology;
     private int _convergedReads;
     private int _profileTransitionRequested;
+    private readonly ILogger<WallpaperReconciliationService> _logger = FailureIsolatedLogger.Wrap(logger);
 
     private sealed class RestoreOperation
     {
@@ -82,6 +86,7 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
             try { inspection = await wallpapers.InspectAsync(snapshot.Displays, cancellationToken); }
             catch (WallpaperException exception)
             {
+                _logger.LogError(exception, "Wallpaper inspection failed.");
                 ResetTopology();
                 return Unavailable(snapshot, exception.Message);
             }
@@ -116,8 +121,9 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                         && !SamePath(saved.Path, current.Path);
                 }) >= 2;
                 var restartedProtection = correlatedDivergence && !_protectingTopology;
-                if (restartedProtection)
-                {
+                    if (restartedProtection)
+                    {
+                        _logger.LogWarning("A correlated late Windows wallpaper overwrite was detected; protected assignments will be restored.");
                     BeginProtection();
                     EnsureOperations(assignments.Values);
                 }
@@ -224,6 +230,9 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                                     signature, current.MonitorId, current.MappingEvidence, current.Path, saved.Path,
                                     WallpaperRestoreState.Pending, "SetWallpaper call", reason, true, operation.Attempts));
                                 await wallpapers.ApplyAsync(entry, saved.Path, cancellationToken);
+                                _logger.LogInformation(
+                                    "Wallpaper assignment restored for {DisplayName} ({DisplayCoreId}); file={WallpaperFile}; attempt={Attempt}.",
+                                    entry.Display.Name, id, SafeFileName(saved.Path), operation.Attempts);
                                 WriteDecision(new(_time.GetUtcNow(), id, entry.Display.Name, entry.Identity?.Confidence.ToString(),
                                     signature, current.MonitorId, current.MappingEvidence, current.Path, saved.Path,
                                     WallpaperRestoreState.Pending, "SetWallpaper complete",
@@ -232,6 +241,9 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                             }
                             catch (WallpaperException exception)
                             {
+                                _logger.LogError(exception,
+                                    "Wallpaper restore failed for {DisplayName} ({DisplayCoreId}); file={WallpaperFile}.",
+                                    entry.Display.Name, id, SafeFileName(saved.Path));
                                 operation.AwaitingConfirmation = false;
                                 operation.Warning = exception.Message;
                                 warning = exception.Message;
@@ -290,6 +302,9 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                                 state = WallpaperRestoreState.Captured;
                                 action = "Capture";
                                 reason = "The same differing wallpaper was observed twice on a stable mapping with no restore pending.";
+                                _logger.LogInformation(
+                                    "Wallpaper assignment captured for {DisplayName} ({DisplayCoreId}); file={WallpaperFile}.",
+                                    entry.Display.Name, id, SafeFileName(observedPath));
                             }
                         }
                     }
@@ -318,6 +333,7 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
             }
             catch (WallpaperException exception)
             {
+                _logger.LogError(exception, "Wallpaper persistence or reconciliation failed.");
                 ResetTopology();
                 return Unavailable(snapshot, exception.Message);
             }
@@ -325,7 +341,11 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
         finally { _gate.Release(); }
     }
 
-    public void BeginProfileTransition() => Interlocked.Exchange(ref _profileTransitionRequested, 1);
+    public void BeginProfileTransition()
+    {
+        _logger.LogInformation("Wallpaper protection requested for a display profile transition.");
+        Interlocked.Exchange(ref _profileTransitionRequested, 1);
+    }
 
     private ManualCandidate ObserveCandidate(DisplayIdentity id, string? path)
     {
@@ -363,6 +383,22 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
     {
         try { decisions?.Write(decision); }
         catch { /* diagnostics must never affect reconciliation */ }
+        _logger.LogDebug(
+            "Wallpaper decision: action={Action}; display={DisplayName}; displayCoreId={DisplayCoreId}; state={State}; reason={Reason}.",
+            decision.Action, decision.FriendlyName, decision.DisplayId,
+            decision.State, SafeReason(decision));
+    }
+
+    private static string SafeFileName(string? path) => string.IsNullOrWhiteSpace(path)
+        ? "(no image)"
+        : Path.GetFileName(path);
+
+    private static string SafeReason(WallpaperDecision decision)
+    {
+        var reason = decision.Reason;
+        foreach (var path in new[] { decision.CurrentPath, decision.SavedPath }.Where(path => !string.IsNullOrWhiteSpace(path)))
+            reason = reason.Replace(path!, SafeFileName(path), StringComparison.OrdinalIgnoreCase);
+        return reason;
     }
 
     private static WallpaperObservation SingleObservation(DisplayEntry entry, WallpaperInspection inspection)

@@ -26,3 +26,4 @@ In Visual Studio, open `DisplayCore.sln` and select `DisplayCore.App` as the sta
 
 See [display identity notes](docs/display-identity.md) for matching confidence and registry safety. Display identities, per-display wallpaper assignments, and display profiles are stored separately under `%LOCALAPPDATA%\DisplayCore`; see [wallpaper persistence notes](docs/wallpaper-persistence.md).
 See [display profile notes](docs/display-profiles.md) for profile capture, persistence, identity resolution, native validation, and current limitations.
+See [diagnostic logging notes](docs/diagnostic-logging.md) for local log location, retention, levels, and recorded metadata.
