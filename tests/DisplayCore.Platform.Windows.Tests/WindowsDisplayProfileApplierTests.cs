@@ -24,6 +24,11 @@ public sealed class WindowsDisplayProfileApplierTests
             .ApplyAsync(profile, [Known()], default);
 
         Assert.AreEqual(ProfileApplyStatus.Applied, result.Status);
+        Assert.IsTrue(result.Succeeded);
+        Assert.IsTrue(result.NativeMutationAttempted);
+        Assert.IsFalse(result.RollbackAttempted);
+        Assert.IsFalse(result.RollbackSucceeded);
+        Assert.IsTrue(result.FinalTopologyVerified);
         Assert.AreEqual(2, api.Calls.Count);
         Assert.IsTrue((api.Calls[0].Flags & CcdNative.Validate) != 0);
         Assert.IsTrue((api.Calls[1].Flags & CcdNative.Apply) != 0);
@@ -40,6 +45,11 @@ public sealed class WindowsDisplayProfileApplierTests
         var result = await new WindowsDisplayProfileApplier(api, new Verification([MatchingDisplay()]), TimeProvider.System)
             .ApplyAsync(Profile(), [Known()], default);
         Assert.AreEqual(ProfileApplyStatus.Applied, result.Status);
+        Assert.IsTrue(result.Succeeded);
+        Assert.IsFalse(result.NativeMutationAttempted);
+        Assert.IsFalse(result.RollbackAttempted);
+        Assert.IsFalse(result.RollbackSucceeded);
+        Assert.IsTrue(result.FinalTopologyVerified);
         Assert.AreEqual(0, api.Calls.Count);
     }
 
@@ -142,7 +152,7 @@ public sealed class WindowsDisplayProfileApplierTests
         var result = await new WindowsDisplayProfileApplier(api, new Verification([]), TimeProvider.System)
             .ApplyAsync(profile, known, default);
 
-        Assert.AreEqual(ProfileApplyStatus.Failed, result.Status);
+        Assert.AreEqual(ProfileApplyStatus.FailedBeforeMutation, result.Status);
         Assert.IsTrue(result.Diagnostics.Any(item => item.Contains("collision-free")));
         Assert.AreEqual(0, api.Calls.Count);
     }
@@ -154,17 +164,19 @@ public sealed class WindowsDisplayProfileApplierTests
         var result = await new WindowsDisplayProfileApplier(api, new Verification([MatchingDisplay() with
             { Display = MatchingDisplay().Display with { Resolution = new(1920, 1080) } }]), TimeProvider.System)
             .ApplyAsync(Profile(), [Known()], default);
-        Assert.AreEqual(ProfileApplyStatus.Failed, result.Status);
+        Assert.AreEqual(ProfileApplyStatus.FailedBeforeMutation, result.Status);
         Assert.AreEqual(1, api.Calls.Count);
     }
 
     [TestMethod]
-    public async Task Post_apply_mismatch_is_partially_applied_not_success()
+    public async Task Post_apply_mismatch_rolls_back_instead_of_reporting_success()
     {
         var mismatched = MatchingDisplay() with { Display = MatchingDisplay().Display with { Resolution = new(1920, 1080) } };
         var result = await new WindowsDisplayProfileApplier(new Api([Endpoint(Evidence)]), new Verification([mismatched]), TimeProvider.System)
             .ApplyAsync(Profile(), [Known()], default);
-        Assert.AreEqual(ProfileApplyStatus.PartiallyApplied, result.Status);
+        Assert.AreEqual(ProfileApplyStatus.RolledBack, result.Status);
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsTrue(result.RollbackSucceeded);
         Assert.IsTrue(result.Diagnostics.Any(item => item.Contains("resolution")));
     }
 
@@ -241,7 +253,7 @@ public sealed class WindowsDisplayProfileApplierTests
         public List<(CcdNative.PathInfo[] Paths, CcdNative.ModeInfo[] Modes, uint Flags)> Calls { get; } = [];
         public CcdProfileTopology Read(CancellationToken cancellationToken) => new(endpoints);
         public int Set(CcdNative.PathInfo[] paths, CcdNative.ModeInfo[] modes, uint flags)
-        { Calls.Add((paths, modes, flags)); return Results.Dequeue(); }
+        { Calls.Add((paths, modes, flags)); return Results.Count == 0 ? 0 : Results.Dequeue(); }
     }
 
     private sealed class Verification(params DisplayEntry[][] snapshots) : IDisplayProvider

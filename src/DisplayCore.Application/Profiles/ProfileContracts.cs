@@ -4,11 +4,26 @@ using DisplayCore.Core.Profiles;
 
 namespace DisplayCore.Application.Profiles;
 
-public enum ProfileApplyStatus { Applied, PartiallyApplied, Failed, Unavailable, Ambiguous }
-
-public sealed record ProfileApplyResult(ProfileApplyStatus Status, IReadOnlyList<string> Diagnostics)
+public enum ProfileApplyStatus
 {
-    public bool Succeeded => Status == ProfileApplyStatus.Applied;
+    Applied,
+    FailedBeforeMutation,
+    RolledBack,
+    RollbackFailed,
+    PartiallyApplied,
+    Unavailable,
+    Ambiguous
+}
+
+public sealed record ProfileApplyResult(
+    ProfileApplyStatus Status,
+    IReadOnlyList<string> Diagnostics,
+    bool NativeMutationAttempted = false,
+    bool RollbackAttempted = false,
+    bool RollbackSucceeded = false,
+    bool FinalTopologyVerified = false)
+{
+    public bool Succeeded => Status == ProfileApplyStatus.Applied && FinalTopologyVerified;
 }
 
 public interface IDisplayProfileStore

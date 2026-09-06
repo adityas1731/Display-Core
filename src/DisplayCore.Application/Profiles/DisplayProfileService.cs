@@ -71,16 +71,32 @@ public sealed class DisplayProfileService(IDisplayProvider displays, IDisplayPro
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            await using var session = await store.OpenAsync(cancellationToken);
-            var profile = session.Profiles.SingleOrDefault(item => item.Id == id);
-            if (profile is null) return new(ProfileApplyStatus.Unavailable, ["Profile was not found."]);
-            var errors = DisplayProfileValidator.Validate(profile);
-            if (errors.Count > 0) return new(ProfileApplyStatus.Failed, errors);
-            var snapshot = await displays.GetDisplaysAsync(cancellationToken);
-            var known = snapshot.KnownDisplays.Select(item => item.Display).ToArray();
-            var missingRegistry = profile.Displays.Where(target => target.Enabled && known.All(item => item.Id != target.DisplayId)).ToArray();
-            if (missingRegistry.Length > 0)
-                return new(ProfileApplyStatus.Unavailable, missingRegistry.Select(item => $"Required display {item.DisplayId} is unknown.").ToArray());
+            DisplayProfile profile;
+            KnownDisplay[] known;
+            try
+            {
+                await using var session = await store.OpenAsync(cancellationToken);
+                var storedProfile = session.Profiles.SingleOrDefault(item => item.Id == id);
+                if (storedProfile is null) return BeforeMutation(ProfileApplyStatus.Unavailable,
+                    "Profile was not found.", []);
+                profile = storedProfile;
+                var errors = DisplayProfileValidator.Validate(profile);
+                if (errors.Count > 0) return BeforeMutation(ProfileApplyStatus.FailedBeforeMutation,
+                    "Stored profile validation failed.", errors);
+                var snapshot = await displays.GetDisplaysAsync(cancellationToken);
+                known = snapshot.KnownDisplays.Select(item => item.Display).ToArray();
+                var missingRegistry = profile.Displays.Where(target => target.Enabled && known.All(item => item.Id != target.DisplayId)).ToArray();
+                if (missingRegistry.Length > 0)
+                    return BeforeMutation(ProfileApplyStatus.Unavailable,
+                        "One or more required persistent display identities are unknown.",
+                        missingRegistry.Select(item => $"Required display {item.DisplayId} is unknown."));
+            }
+            catch (DisplayProfileException exception)
+            {
+                return BeforeMutation(ProfileApplyStatus.FailedBeforeMutation,
+                    "Profile application failed before native mutation.", [exception.Message]);
+            }
+
             transitions.BeginProfileTransition();
             try
             {
@@ -91,7 +107,6 @@ public sealed class DisplayProfileService(IDisplayProvider displays, IDisplayPro
                 transitions.BeginPostApplyConvergence();
             }
         }
-        catch (DisplayProfileException exception) { return new(ProfileApplyStatus.Failed, [exception.Message]); }
         finally { _gate.Release(); }
     }
 
@@ -100,4 +115,15 @@ public sealed class DisplayProfileService(IDisplayProvider displays, IDisplayPro
         var errors = DisplayProfileValidator.Validate(profile);
         if (errors.Count > 0) throw new DisplayProfileException(string.Join(Environment.NewLine, errors));
     }
+
+    private static ProfileApplyResult BeforeMutation(ProfileApplyStatus status, string outcome,
+        IEnumerable<string> diagnostics) => new(status,
+    [
+        "Requested profile outcome: " + outcome,
+        "Native mutation attempted: no.",
+        "Rollback attempted: no.",
+        "Rollback succeeded: not applicable.",
+        "Final verified topology status: no topology mutation was attempted by DisplayCore.",
+        .. diagnostics
+    ]);
 }

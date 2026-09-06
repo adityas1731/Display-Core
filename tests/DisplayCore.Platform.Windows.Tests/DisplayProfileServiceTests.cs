@@ -47,8 +47,33 @@ public sealed class DisplayProfileServiceTests
         var profile = await service.CaptureAsync("Main");
         var result = await service.ApplyAsync(profile.Id);
         Assert.AreEqual(ProfileApplyStatus.Applied, result.Status);
+        Assert.IsTrue(result.Succeeded);
         Assert.AreEqual(Identity, applier.Profile!.Displays.Single().DisplayId);
         Assert.AreEqual(1, transitions.Before); Assert.AreEqual(1, transitions.After);
+    }
+
+    [TestMethod]
+    public void Applied_without_final_topology_verification_is_not_successful()
+    {
+        var result = new ProfileApplyResult(ProfileApplyStatus.Applied, ["fixture"]);
+
+        Assert.IsFalse(result.Succeeded);
+    }
+
+    [TestMethod]
+    public async Task Rolled_back_apply_remains_inside_wallpaper_transition_protection()
+    {
+        var store = new Store(); var transitions = new Transitions();
+        var service = new DisplayProfileService(new Displays(), store,
+            new ResultApplier(new(ProfileApplyStatus.RolledBack, ["fixture"], true, true, true, true)), transitions);
+        var profile = await service.CaptureAsync("Main");
+
+        var result = await service.ApplyAsync(profile.Id);
+
+        Assert.AreEqual(ProfileApplyStatus.RolledBack, result.Status);
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(1, transitions.Before);
+        Assert.AreEqual(1, transitions.After);
     }
 
     [TestMethod]
@@ -61,6 +86,21 @@ public sealed class DisplayProfileServiceTests
 
         await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => service.ApplyAsync(profile.Id));
 
+        Assert.AreEqual(1, transitions.Before);
+        Assert.AreEqual(1, transitions.After);
+    }
+
+    [TestMethod]
+    public async Task Display_profile_exception_from_applier_propagates_and_still_ends_wallpaper_transition()
+    {
+        var store = new Store(); var transitions = new Transitions();
+        var service = new DisplayProfileService(new Displays(), store,
+            new ThrowingApplier(new DisplayProfileException("post-transition fixture")), transitions);
+        var profile = await service.CaptureAsync("Main");
+
+        var exception = await Assert.ThrowsExceptionAsync<DisplayProfileException>(() => service.ApplyAsync(profile.Id));
+
+        Assert.AreEqual("post-transition fixture", exception.Message);
         Assert.AreEqual(1, transitions.Before);
         Assert.AreEqual(1, transitions.After);
     }
@@ -123,13 +163,20 @@ public sealed class DisplayProfileServiceTests
         public DisplayProfile? Profile;
         public Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
             CancellationToken cancellationToken = default)
-        { Profile = profile; return Task.FromResult(new ProfileApplyResult(ProfileApplyStatus.Applied, ["ok"])); }
+        { Profile = profile; return Task.FromResult(new ProfileApplyResult(ProfileApplyStatus.Applied, ["ok"],
+            FinalTopologyVerified: true)); }
     }
 
     private sealed class ThrowingApplier(Exception exception) : IDisplayProfileApplier
     {
         public Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
             CancellationToken cancellationToken = default) => Task.FromException<ProfileApplyResult>(exception);
+    }
+
+    private sealed class ResultApplier(ProfileApplyResult result) : IDisplayProfileApplier
+    {
+        public Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
+            CancellationToken cancellationToken = default) => Task.FromResult(result);
     }
 
     private sealed class CancelingApplier(CancellationTokenSource cancellation) : IDisplayProfileApplier

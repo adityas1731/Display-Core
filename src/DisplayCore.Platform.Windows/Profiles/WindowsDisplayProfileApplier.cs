@@ -18,96 +18,312 @@ internal interface ICcdProfileApi
 
 public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
 {
+    private const int DefaultVerificationAttempts = 3;
+    private static readonly TimeSpan DefaultVerificationDelay = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan DefaultRecoveryTimeout = TimeSpan.FromSeconds(10);
     private readonly ICcdProfileApi _api;
     private readonly IDisplayProvider _verification;
     private readonly TimeProvider _time;
+    private readonly int _verificationAttempts;
+    private readonly TimeSpan _verificationDelay;
+    private readonly TimeSpan _recoveryTimeout;
+#if DEBUG
+    private int _debugRollbackAfterApplyInjected;
+#endif
 
-    public WindowsDisplayProfileApplier() : this(new NativeCcdProfileApi(), new WindowsDisplayProvider(), TimeProvider.System) { }
+    public WindowsDisplayProfileApplier() : this(new NativeCcdProfileApi(), new WindowsDisplayProvider(), TimeProvider.System,
+        DefaultVerificationAttempts, DefaultVerificationDelay, DefaultRecoveryTimeout) { }
 
     internal WindowsDisplayProfileApplier(ICcdProfileApi api, IDisplayProvider verification, TimeProvider time)
+        : this(api, verification, time, DefaultVerificationAttempts, TimeSpan.Zero, DefaultRecoveryTimeout) { }
+
+    internal WindowsDisplayProfileApplier(ICcdProfileApi api, IDisplayProvider verification, TimeProvider time,
+        int verificationAttempts, TimeSpan verificationDelay, TimeSpan recoveryTimeout)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(verificationAttempts, 1);
+        if (verificationDelay < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(verificationDelay));
+        if (recoveryTimeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(recoveryTimeout));
         _api = api;
         _verification = verification;
         _time = time;
+        _verificationAttempts = verificationAttempts;
+        _verificationDelay = verificationDelay;
+        _recoveryTimeout = recoveryTimeout;
     }
 
     public async Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
         CancellationToken cancellationToken = default)
     {
         var modelErrors = DisplayProfileValidator.Validate(profile);
-        if (modelErrors.Count > 0) return new(ProfileApplyStatus.Failed, modelErrors);
+        if (modelErrors.Count > 0) return BeforeMutation(ProfileApplyStatus.FailedBeforeMutation,
+            "Requested profile is invalid.", modelErrors);
+        var preparation = Prepare(profile, knownDisplays, cancellationToken);
+        if (preparation.Configuration is null)
+            return BeforeMutation(preparation.Status, "Requested profile preflight failed.", preparation.Diagnostics);
+
+        DisplaySnapshot before;
+        try
+        {
+            before = await _verification.GetDisplaysAsync(cancellationToken);
+            var alreadyCurrent = Verify(profile, knownDisplays, before);
+            if (alreadyCurrent.Status == ProfileApplyStatus.Applied)
+                return new(ProfileApplyStatus.Applied, Summary("The requested profile already matches the verified active topology.",
+                    mutation: false, rollback: false, rollbackSucceeded: false, final: "Requested topology verified; no mutation required."),
+                    FinalTopologyVerified: true);
+        }
+        catch (DisplayDiscoveryException exception)
+        {
+            return BeforeMutation(ProfileApplyStatus.FailedBeforeMutation,
+                "Rollback baseline discovery failed; requested profile was not applied.", [exception.Message]);
+        }
+
+        var baseline = CaptureRecoveryProfile(before, knownDisplays);
+        if (baseline.Profile is null)
+            return BeforeMutation(ProfileApplyStatus.FailedBeforeMutation,
+                "A trustworthy rollback baseline could not be captured; requested profile was not applied.", baseline.Diagnostics);
+
+        var configuration = preparation.Configuration;
+        int result;
+        try { result = _api.Set(configuration.Paths, configuration.Modes, ValidationFlags); }
+        catch (Exception exception) when (exception is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
+        {
+            return BeforeMutation(ProfileApplyStatus.FailedBeforeMutation,
+                "Requested topology failed native validation before mutation.", ["SetDisplayConfig validation was unavailable: " + exception.Message]);
+        }
+        if (result != 0)
+            return BeforeMutation(ProfileApplyStatus.FailedBeforeMutation,
+                "Requested topology failed native validation before mutation.", [$"SetDisplayConfig validation failed: {Message(result)}"]);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // From this assignment onward, any outcome is treated as potentially mutating Windows.
+        var mutationAttempted = true;
+        try
+        {
+            result = _api.Set(configuration.Paths, configuration.Modes, ApplyFlags);
+            if (result != 0)
+                return await RecoverAsync(baseline.Profile, knownDisplays,
+                    $"SetDisplayConfig apply returned an uncertain failure: {Message(result)}");
+
+#if DEBUG
+            if (Environment.GetEnvironmentVariable("DISPLAYCORE_DEBUG_FORCE_ROLLBACK_AFTER_APPLY") == "1"
+                && Interlocked.CompareExchange(ref _debugRollbackAfterApplyInjected, 1, 0) == 0)
+                return await RecoverAsync(baseline.Profile, knownDisplays,
+                    "DEBUG fault injection: forcing rollback after successful requested native apply.");
+#endif
+
+            var verification = await VerifyWithRetriesAsync(profile, knownDisplays, cancellationToken);
+            if (verification.Status == ProfileApplyStatus.Applied)
+                return new(ProfileApplyStatus.Applied,
+                    Summary("Requested profile applied and passed identity-based verification.", true, false, false,
+                        "Requested topology verified.").Concat(verification.Diagnostics).ToArray(),
+                    NativeMutationAttempted: true, FinalTopologyVerified: true);
+            return await RecoverAsync(baseline.Profile, knownDisplays,
+                "Requested topology did not pass bounded post-apply verification.", verification.Diagnostics);
+        }
+        catch (Exception exception) when (mutationAttempted)
+        {
+            var kind = exception is OperationCanceledException
+                ? "Caller cancellation arrived after native mutation began."
+                : $"Unexpected failure after native mutation began: {exception.GetType().Name}: {exception.Message}";
+            return await RecoverAsync(baseline.Profile, knownDisplays, kind);
+        }
+    }
+
+    private const uint ValidationFlags = CcdNative.UseSupplied | CcdNative.Validate | CcdNative.VirtualModeAware;
+    private const uint ApplyFlags = CcdNative.UseSupplied | CcdNative.Apply | CcdNative.SaveToDatabase | CcdNative.VirtualModeAware;
+
+    private sealed record PreparedConfiguration(CcdNative.PathInfo[] Paths, CcdNative.ModeInfo[] Modes);
+    private sealed record PreparationResult(PreparedConfiguration? Configuration, ProfileApplyStatus Status,
+        IReadOnlyList<string> Diagnostics);
+    private sealed record RecoveryBaseline(DisplayProfile? Profile, IReadOnlyList<string> Diagnostics);
+
+    private PreparationResult Prepare(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays,
+        CancellationToken cancellationToken)
+    {
         CcdProfileTopology topology;
         try { topology = _api.Read(cancellationToken); }
-        catch (DisplayDiscoveryException exception) { return new(ProfileApplyStatus.Unavailable, [exception.Message]); }
+        catch (DisplayDiscoveryException exception)
+        { return new(null, ProfileApplyStatus.Unavailable, [exception.Message]); }
 
         var matching = new DisplayIdentityMatcher().Reconcile(topology.Endpoints.Select(endpoint => endpoint.Observation).ToArray(),
             knownDisplays, _time.GetUtcNow());
-        var enabled = profile.Displays.Where(target => target.Enabled).ToArray();
         var selected = new List<(DisplayProfileTarget Target, CcdProfileEndpoint Endpoint)>();
-        foreach (var target in enabled)
+        foreach (var target in profile.Displays.Where(target => target.Enabled))
         {
             var indexes = matching.Resolutions.Select((resolution, index) => (resolution, index))
-                .Where(item => item.resolution.Id == target.DisplayId && item.resolution.Confidence is IdentityConfidence.Strong or IdentityConfidence.Exact)
+                .Where(item => item.resolution.Id == target.DisplayId
+                    && item.resolution.Confidence is IdentityConfidence.Strong or IdentityConfidence.Exact)
                 .Select(item => item.index).ToArray();
             if (indexes.Length == 0)
             {
                 var ambiguous = matching.Resolutions.Any(resolution => resolution.Result == IdentityResult.Ambiguous
                     && resolution.Candidates.Contains(target.DisplayId));
-                return new(ambiguous ? ProfileApplyStatus.Ambiguous : ProfileApplyStatus.Unavailable,
+                return new(null, ambiguous ? ProfileApplyStatus.Ambiguous : ProfileApplyStatus.Unavailable,
                     [ambiguous ? $"Required display {target.DisplayId} resolves ambiguously."
                         : $"Required display {target.DisplayId} is not currently available through CCD."]);
             }
-            if (indexes.Length != 1) return new(ProfileApplyStatus.Ambiguous, [$"Required display {target.DisplayId} matched multiple CCD targets."]);
+            if (indexes.Length != 1)
+                return new(null, ProfileApplyStatus.Ambiguous,
+                    [$"Required display {target.DisplayId} matched multiple CCD targets."]);
             selected.Add((target, topology.Endpoints[indexes[0]]));
         }
-
         if (!TrySelectRoutes(selected, out var routes, out var routeError))
-            return new(ProfileApplyStatus.Failed, [routeError]);
-        try
-        {
-            var before = await _verification.GetDisplaysAsync(cancellationToken);
-            var alreadyCurrent = Verify(profile, knownDisplays, before);
-            if (alreadyCurrent.Status == ProfileApplyStatus.Applied)
-                return new(ProfileApplyStatus.Applied, ["The active identity-resolved topology already matches the profile; no native change was required."]);
-        }
-        catch (DisplayDiscoveryException) { /* Native validation below remains authoritative. */ }
+            return new(null, ProfileApplyStatus.FailedBeforeMutation, [routeError]);
         var (paths, modes) = BuildConfiguration(selected, routes);
         var graphErrors = ValidateConfiguration(paths, modes);
-        if (graphErrors.Count > 0) return new(ProfileApplyStatus.Failed, graphErrors);
-        var validationFlags = CcdNative.UseSupplied | CcdNative.Validate | CcdNative.VirtualModeAware;
-        var applyFlags = CcdNative.UseSupplied | CcdNative.Apply | CcdNative.SaveToDatabase
-            | CcdNative.VirtualModeAware;
-        int result;
-        try { result = _api.Set(paths, modes, validationFlags); }
-        catch (Exception exception) when (exception is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
-        { return new(ProfileApplyStatus.Failed, ["SetDisplayConfig validation was unavailable: " + exception.Message]); }
-        if (result != 0) return new(ProfileApplyStatus.Failed, [$"SetDisplayConfig validation failed: {Message(result)}"]);
-        cancellationToken.ThrowIfCancellationRequested();
-        try { result = _api.Set(paths, modes, applyFlags); }
-        catch (Exception exception) when (exception is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
-        { return new(ProfileApplyStatus.Failed, ["SetDisplayConfig apply was unavailable: " + exception.Message]); }
-        if (result != 0) return new(ProfileApplyStatus.Failed, [$"SetDisplayConfig apply failed: {Message(result)}"]);
-
-        DisplaySnapshot actual;
-        try { actual = await _verification.GetDisplaysAsync(cancellationToken); }
-        catch (DisplayDiscoveryException exception)
-        {
-            return new(ProfileApplyStatus.PartiallyApplied, ["Windows accepted the profile but post-apply discovery failed: " + exception.Message]);
-        }
-        return Verify(profile, knownDisplays, actual);
+        return graphErrors.Count == 0
+            ? new(new(paths, modes), ProfileApplyStatus.Applied, [])
+            : new(null, ProfileApplyStatus.FailedBeforeMutation, graphErrors);
     }
+
+    private RecoveryBaseline CaptureRecoveryProfile(DisplaySnapshot snapshot, IReadOnlyList<KnownDisplay> known)
+    {
+        var active = snapshot.Displays.Where(entry => entry.Display.IsActive).ToArray();
+        var diagnostics = new List<string>();
+        if (active.Length == 0) diagnostics.Add("Rollback baseline has no active displays.");
+        if (active.Count(entry => entry.Display.IsPrimary) != 1)
+            diagnostics.Add("Rollback baseline must have exactly one primary display.");
+        if (active.Any(entry => entry.Display.Resolution.Width == 0 || entry.Display.Resolution.Height == 0
+            || entry.Display.RefreshRate.Numerator == 0 || entry.Display.RefreshRate.Denominator == 0
+            || entry.Display.Orientation == DisplayOrientation.Unknown))
+            diagnostics.Add("Rollback baseline contains an invalid display mode.");
+        var observations = active.Select(entry => new DisplayObservation(entry.Display, entry.IdentityEvidence,
+            entry.ConnectionEvidence)).ToArray();
+        var matches = new DisplayIdentityMatcher().Reconcile(observations, known, _time.GetUtcNow());
+        var ids = new List<DisplayIdentity>();
+        for (var index = 0; index < active.Length; index++)
+        {
+            var resolution = matches.Resolutions[index];
+            if (resolution.Id is not { } id || known.All(item => item.Id != id)
+                || resolution.Result is not (IdentityResult.New or IdentityResult.Matched)
+                || resolution.Confidence is not (IdentityConfidence.Strong or IdentityConfidence.Exact))
+                diagnostics.Add($"Active rollback display '{active[index].Display.Name}' lacks a unique Strong or Exact persistent identity.");
+            else ids.Add(id);
+        }
+        if (ids.Distinct().Count() != ids.Count) diagnostics.Add("Rollback baseline contains duplicate physical identities.");
+        if (diagnostics.Count > 0) return new(null, diagnostics);
+        var now = _time.GetUtcNow();
+        var targets = active.Select((entry, index) => new DisplayProfileTarget(ids[index], true,
+            entry.Display.IsPrimary, entry.Display.Position, entry.Display.Resolution, entry.Display.RefreshRate,
+            entry.Display.Orientation)).ToArray();
+        var profile = new DisplayProfile(Guid.NewGuid(), "Ephemeral rollback baseline", targets, now, now);
+        var errors = DisplayProfileValidator.Validate(profile);
+        return errors.Count == 0 ? new(profile, []) : new(null, errors);
+    }
+
+    private async Task<ProfileApplyResult> VerifyWithRetriesAsync(DisplayProfile profile,
+        IReadOnlyList<KnownDisplay> known, CancellationToken cancellationToken)
+    {
+        ProfileApplyResult? last = null;
+        for (var attempt = 1; attempt <= _verificationAttempts; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                last = Verify(profile, known, await _verification.GetDisplaysAsync(cancellationToken));
+                if (last.Status == ProfileApplyStatus.Applied) return last;
+            }
+            catch (DisplayDiscoveryException exception)
+            {
+                last = new(ProfileApplyStatus.PartiallyApplied,
+                    [$"Post-apply discovery attempt {attempt} failed: {exception.Message}"]);
+            }
+            if (attempt < _verificationAttempts && _verificationDelay > TimeSpan.Zero)
+                await Task.Delay(_verificationDelay, _time, cancellationToken);
+        }
+        return last ?? new(ProfileApplyStatus.PartiallyApplied, ["Post-apply verification produced no result."]);
+    }
+
+    private async Task<ProfileApplyResult> RecoverAsync(DisplayProfile baseline, IReadOnlyList<KnownDisplay> known,
+        string requestedFailure, IReadOnlyList<string>? requestedDiagnostics = null)
+    {
+        using var recovery = new CancellationTokenSource(_recoveryTimeout);
+        var diagnostics = new List<string>();
+        if (requestedDiagnostics is not null) diagnostics.AddRange(requestedDiagnostics);
+        try
+        {
+            var preparation = Prepare(baseline, known, recovery.Token);
+            if (preparation.Configuration is null)
+                return RecoveryFailed(requestedFailure, diagnostics.Concat(preparation.Diagnostics),
+                    "Rollback could not resolve and construct the previous topology from fresh CCD routes.");
+            var configuration = preparation.Configuration;
+            var result = _api.Set(configuration.Paths, configuration.Modes, ValidationFlags);
+            if (result != 0)
+                return RecoveryFailed(requestedFailure, diagnostics,
+                    $"Rollback SetDisplayConfig validation failed: {Message(result)}");
+            recovery.Token.ThrowIfCancellationRequested();
+            try
+            {
+                result = _api.Set(configuration.Paths, configuration.Modes, ApplyFlags);
+                if (result != 0)
+                    diagnostics.Add($"Rollback SetDisplayConfig apply reported an uncertain failure: {Message(result)}");
+            }
+            catch (Exception exception)
+            {
+                diagnostics.Add(
+                    $"Rollback SetDisplayConfig apply threw an uncertain failure ({exception.GetType().Name}): {exception.Message}");
+            }
+            var verified = await VerifyWithRetriesAsync(baseline, known, recovery.Token);
+            if (verified.Status != ProfileApplyStatus.Applied)
+                return RecoveryFailed(requestedFailure, diagnostics.Concat(verified.Diagnostics),
+                    "Rollback apply was attempted, but the previous topology could not be verified.");
+            return new(ProfileApplyStatus.RolledBack,
+                Summary(requestedFailure, true, true, true, "Previous topology restored and verified.")
+                    .Concat(diagnostics).Concat(verified.Diagnostics).ToArray(),
+                NativeMutationAttempted: true, RollbackAttempted: true, RollbackSucceeded: true,
+                FinalTopologyVerified: true);
+        }
+        catch (Exception exception)
+        {
+            return RecoveryFailed(requestedFailure, diagnostics,
+                $"Rollback failed with {exception.GetType().Name}: {exception.Message}");
+        }
+    }
+
+    private static ProfileApplyResult RecoveryFailed(string requestedFailure, IEnumerable<string> diagnostics,
+        string rollbackFailure) => new(ProfileApplyStatus.RollbackFailed,
+        Summary(requestedFailure, true, true, false, "Final topology is uncertain; previous topology was not proven restored.")
+            .Concat(diagnostics).Append(rollbackFailure).ToArray(),
+        NativeMutationAttempted: true, RollbackAttempted: true, FinalTopologyVerified: false);
+
+    private static ProfileApplyResult BeforeMutation(ProfileApplyStatus status, string outcome,
+        IEnumerable<string> diagnostics) => new(status,
+        Summary(outcome, false, false, false, "No native mutation was attempted by DisplayCore.")
+            .Concat(diagnostics).ToArray());
+
+    private static IReadOnlyList<string> Summary(string outcome, bool mutation, bool rollback,
+        bool rollbackSucceeded, string final) =>
+    [
+        "Requested profile outcome: " + outcome,
+        $"Native mutation attempted: {(mutation ? "yes" : "no")}.",
+        $"Rollback attempted: {(rollback ? "yes" : "no")}.",
+        "Rollback succeeded: " + (rollback ? rollbackSucceeded ? "yes." : "no." : "not applicable."),
+        "Final verified topology status: " + final
+    ];
 
     private ProfileApplyResult Verify(DisplayProfile profile, IReadOnlyList<KnownDisplay> known, DisplaySnapshot actual)
     {
-        var observations = actual.Displays.Select(entry => new DisplayObservation(entry.Display, entry.IdentityEvidence, entry.ConnectionEvidence)).ToArray();
+        var active = actual.Displays.Where(entry => entry.Display.IsActive).ToArray();
+        var observations = active.Select(entry => new DisplayObservation(entry.Display, entry.IdentityEvidence, entry.ConnectionEvidence)).ToArray();
         var matches = new DisplayIdentityMatcher().Reconcile(observations, known, _time.GetUtcNow());
-        var actualById = actual.Displays.Select((entry, index) => (entry, resolution: matches.Resolutions[index]))
+        var resolved = active.Select((entry, index) => (entry, resolution: matches.Resolutions[index]))
             .Where(item => item.resolution.Id.HasValue && item.resolution.Confidence is IdentityConfidence.Strong or IdentityConfidence.Exact)
-            .ToDictionary(item => item.resolution.Id!.Value, item => item.entry.Display);
+            .ToArray();
+        var actualById = resolved.GroupBy(item => item.resolution.Id!.Value)
+            .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single().entry.Display);
         var diagnostics = new List<string>();
         var expected = profile.Displays.Where(target => target.Enabled).ToArray();
-        if (actual.Displays.Count != expected.Length)
-            diagnostics.Add($"Expected {expected.Length} active displays but Windows reported {actual.Displays.Count}.");
+        if (active.Length == 0) diagnostics.Add("Windows reported no active displays.");
+        if (active.Count(entry => entry.Display.IsPrimary) != 1)
+            diagnostics.Add($"Windows reported {active.Count(entry => entry.Display.IsPrimary)} primary displays; exactly one is required.");
+        if (active.Any(entry => entry.Display.Resolution.Width == 0 || entry.Display.Resolution.Height == 0
+            || entry.Display.RefreshRate.Numerator == 0 || entry.Display.RefreshRate.Denominator == 0
+            || entry.Display.Orientation == DisplayOrientation.Unknown))
+            diagnostics.Add("Windows reported an active display with an invalid zero mode.");
+        if (resolved.Select(item => item.resolution.Id).Distinct().Count() != resolved.Length)
+            diagnostics.Add("Windows reported duplicate resolved physical display identities.");
+        if (active.Length != expected.Length)
+            diagnostics.Add($"Expected {expected.Length} active displays but Windows reported {active.Length}.");
         foreach (var target in expected)
         {
             if (!actualById.TryGetValue(target.DisplayId, out var display))

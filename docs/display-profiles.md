@@ -21,10 +21,20 @@ SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY | SDC_SAVE_TO_DATABASE | SDC_VIRTUAL
 
 Profile transitions arm wallpaper topology protection before mutation and restart the bounded event-driven convergence window afterward. Profiles never own or duplicate wallpaper assignments. There is no permanent polling timer.
 
+## Transactional recovery
+
+Before `SDC_APPLY`, DisplayCore captures the currently active desktop as an ephemeral identity-based rollback profile. The baseline contains only persistent display identities and logical state: enabled membership, primary state, position, resolution, rational refresh rate, and orientation. It is rejected unless every active display resolves uniquely at Strong or Exact confidence, at least one display is active, exactly one is primary, and every active mode is sane.
+
+Once `SDC_APPLY` is attempted, any native failure, cancellation, exception, or bounded post-apply verification failure is treated as potentially mutating Windows. Recovery ignores caller cancellation and instead uses a bounded internal lifetime. It resolves the baseline identities against a fresh `QDC_ALL_PATHS` graph, rebuilds current collision-free routes, performs structural validation, calls `SDC_VALIDATE` before `SDC_APPLY`, and independently verifies the restored topology. The structured result reports whether mutation and rollback were attempted and whether the final topology was verified.
+
+The wallpaper transition guard spans both requested application and any automatic rollback. Bounded wallpaper convergence begins after the complete transaction, preventing transient rollback wallpaper state from being captured as manual intent.
+
 ## Current limitations
 
 - Automatic rollback is reserved for T007. If Windows accepts a configuration that fails post-apply verification, DisplayCore reports `PartiallyApplied` and does not issue repeated topology changes.
 - Profile restoration currently targets progressive desktop scan modes. Interlaced scan-line ordering is not persisted in the T006 profile schema and is therefore not guaranteed to round-trip faithfully.
 - Mirrored targets that require sharing one CCD source are not constructed by T006; route selection requires a distinct source for each enabled physical display.
 - DisplayCore must be open to apply profiles and perform wallpaper convergence.
+- T007 recovery is in-process. A crash or power loss can interrupt it; a persistent identity-only transition journal and cautious startup recovery are deferred to a focused follow-up.
+- A technically valid topology can still be visually unusable in ways software discovery cannot observe. A user-facing “Keep changes” watchdog is not part of T007.
 - The minimal profile UI supports saving/overwriting by name, applying, listing, and deleting. It is intentionally not the final interface.
