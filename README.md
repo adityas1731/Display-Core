@@ -28,3 +28,4 @@ See [display identity notes](docs/display-identity.md) for matching confidence a
 See [display profile notes](docs/display-profiles.md) for profile capture, persistence, identity resolution, native validation, and current limitations.
 See [diagnostic logging notes](docs/diagnostic-logging.md) for local log location, retention, levels, and recorded metadata.
 See [background utility notes](docs/background-utility.md) for notification-area operation, Start with Windows, single-instance behavior, and global profile hotkeys.
+See [display interface notes](docs/display-interface.md) for topology visualization, selection, profile previews, and the current editing boundaries.

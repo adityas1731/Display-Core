@@ -2,38 +2,181 @@
     x:Class="DisplayCore.App.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:DisplayCore.App.Controls"
     Title="DisplayCore">
-    <Grid Padding="24" RowSpacing="16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
-        <TextBlock Text="DisplayCore" Style="{StaticResource TitleTextBlockStyle}" />
-        <Grid Grid.Row="1">
-            <StackPanel Spacing="4">
-                <TextBlock Text="Displays" Style="{StaticResource SubtitleTextBlockStyle}" />
-                <TextBlock x:Name="StatusText" Text="Discovering active displays…" AutomationProperties.AutomationId="DisplayStatus" />
-                <TextBlock x:Name="UpdatedText" Style="{StaticResource CaptionTextBlockStyle}" />
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
-                <ProgressRing x:Name="LoadingRing" Width="24" Height="24" IsActive="False" />
-                <Button x:Name="RefreshButton" Content="Refresh" Click="RefreshClicked" AutomationProperties.AutomationId="RefreshDisplays" />
-            </StackPanel>
+    <NavigationView x:Name="PrimaryNavigation"
+                    PaneDisplayMode="LeftCompact"
+                    IsBackButtonVisible="Collapsed"
+                    IsSettingsVisible="False"
+                    SelectionChanged="NavigationSelectionChanged">
+        <NavigationView.MenuItems>
+            <NavigationViewItem x:Name="DisplaysNavigation" Content="Displays" Tag="Displays" IsSelected="True">
+                <NavigationViewItem.Icon><FontIcon Glyph="&#xE7F4;" /></NavigationViewItem.Icon>
+            </NavigationViewItem>
+            <NavigationViewItem Content="Profiles" Tag="Profiles">
+                <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D5;" /></NavigationViewItem.Icon>
+            </NavigationViewItem>
+            <NavigationViewItem Content="Wallpapers" Tag="Wallpapers">
+                <NavigationViewItem.Icon><FontIcon Glyph="&#xEB9F;" /></NavigationViewItem.Icon>
+            </NavigationViewItem>
+        </NavigationView.MenuItems>
+        <NavigationView.FooterMenuItems>
+            <NavigationViewItem Content="Settings" Tag="Settings">
+                <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;" /></NavigationViewItem.Icon>
+            </NavigationViewItem>
+        </NavigationView.FooterMenuItems>
+
+        <Grid Padding="24,18,24,24">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <InfoBar x:Name="MessageBar" IsOpen="False" IsClosable="True" Margin="0,0,0,12" />
+
+            <Grid x:Name="DisplaysPage" Grid.Row="1" RowSpacing="14">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="320" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Displays" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock x:Name="StatusText" Text="Discovering active displays…"
+                                   AutomationProperties.AutomationId="DisplayStatus" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBlock x:Name="UpdatedText" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                        <ProgressRing x:Name="LoadingRing" Width="20" Height="20" IsActive="False" />
+                        <Button x:Name="RefreshButton" Content="Refresh" Click="RefreshClicked"
+                                AutomationProperties.AutomationId="RefreshDisplays" />
+                    </StackPanel>
+                </Grid>
+
+                <InfoBar x:Name="DisplayWarningBar" Grid.Row="1" IsOpen="False" IsClosable="True"
+                         Severity="Warning" />
+
+                <Border Grid.Row="2" BorderThickness="1" CornerRadius="8" Padding="12"
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                    <Grid>
+                        <controls:DisplayTopologySurface x:Name="TopologySurface"
+                                                         SelectionChanged="TopologySelectionChanged"
+                                                         AutomationProperties.Name="Current physical display arrangement" />
+                        <TextBlock x:Name="EmptyTopologyText" Text="No active displays are available."
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                    </Grid>
+                </Border>
+
+                <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
+                    <Grid ColumnSpacing="28">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="2*" MinWidth="320" />
+                            <ColumnDefinition Width="*" MinWidth="230" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="12">
+                            <TextBlock Text="Selected display" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="SelectedDisplayName" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <Grid RowSpacing="8" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Border Padding="10,7" CornerRadius="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                    <StackPanel Spacing="2"><TextBlock Text="Resolution" Style="{StaticResource CaptionTextBlockStyle}" /><TextBlock x:Name="SelectedResolution" /></StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" Padding="10,7" CornerRadius="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                    <StackPanel Spacing="2"><TextBlock Text="Refresh rate" Style="{StaticResource CaptionTextBlockStyle}" /><TextBlock x:Name="SelectedRefresh" /></StackPanel>
+                                </Border>
+                                <Border Grid.Column="2" Padding="10,7" CornerRadius="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                    <StackPanel Spacing="2"><TextBlock Text="Orientation" Style="{StaticResource CaptionTextBlockStyle}" /><TextBlock x:Name="SelectedOrientation" /></StackPanel>
+                                </Border>
+                                <Border Grid.Row="1" Grid.ColumnSpan="2" Padding="10,7" CornerRadius="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                    <StackPanel Spacing="2"><TextBlock Text="Status" Style="{StaticResource CaptionTextBlockStyle}" /><TextBlock x:Name="SelectedStatus" /></StackPanel>
+                                </Border>
+                                <Border Grid.Row="1" Grid.Column="2" Padding="10,7" CornerRadius="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                    <StackPanel Spacing="2"><TextBlock Text="Connection" Style="{StaticResource CaptionTextBlockStyle}" /><TextBlock x:Name="SelectedConnection" TextWrapping="Wrap" /></StackPanel>
+                                </Border>
+                            </Grid>
+                            <Button Content="More details" HorizontalAlignment="Left" Click="MoreDetailsClicked"
+                                    AutomationProperties.Name="Show more details for selected display" />
+                        </StackPanel>
+                        <StackPanel x:Name="DisconnectedDisplaysSection" Grid.Column="1" Spacing="8" Visibility="Collapsed">
+                            <TextBlock Text="Disconnected displays" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <StackPanel x:Name="KnownDisplaysList" Spacing="6" />
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+            </Grid>
+
+            <Grid x:Name="ProfilesPage" Grid.Row="1" Visibility="Collapsed" RowSpacing="14">
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                <Grid>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Profiles" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock Text="Save and apply complete display arrangements." />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBox x:Name="ProfileName" Width="220" PlaceholderText="Profile name"
+                                 AutomationProperties.AutomationId="ProfileName" />
+                        <Button Content="Save current" Click="SaveProfileClicked"
+                                AutomationProperties.AutomationId="SaveCurrentProfile" />
+                    </StackPanel>
+                </Grid>
+                <InfoBar x:Name="ProfileWarningBar" Grid.Row="1" IsOpen="False" IsClosable="True" Severity="Warning" />
+                <Grid Grid.Row="2" ColumnSpacing="24">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="360" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="ProfileList" Spacing="4" />
+                    </ScrollViewer>
+                    <StackPanel Grid.Column="1" Spacing="12">
+                        <TextBlock x:Name="ProfilePreviewTitle" Text="Select a profile" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <TextBlock x:Name="ProfilePreviewSummary" TextWrapping="Wrap" />
+                        <Border Height="260" BorderThickness="1" CornerRadius="8" Padding="10"
+                                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                            <controls:ProfileTopologyPreviewSurface x:Name="ProfilePreviewSurface"
+                                                                   AutomationProperties.Name="Selected profile topology preview" />
+                        </Border>
+                        <TextBlock x:Name="ProfileDisabledDisplays" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+
+            <Grid x:Name="WallpapersPage" Grid.Row="1" Visibility="Collapsed" RowSpacing="14">
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                <StackPanel Spacing="2">
+                    <TextBlock Text="Wallpapers" Style="{StaticResource TitleTextBlockStyle}" />
+                    <TextBlock Text="Current per-display wallpaper state. Choosing images arrives in T010." />
+                </StackPanel>
+                <InfoBar x:Name="WallpaperWarningBar" Grid.Row="1" IsOpen="False" IsClosable="True" Severity="Warning" />
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="WallpaperList" Spacing="8" />
+                </ScrollViewer>
+            </Grid>
+
+            <Grid x:Name="SettingsPage" Grid.Row="1" Visibility="Collapsed" RowSpacing="18">
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                <StackPanel Spacing="2">
+                    <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
+                    <TextBlock Text="Background utility preferences" />
+                </StackPanel>
+                <ToggleSwitch x:Name="StartupToggle" Grid.Row="1" Header="Start DisplayCore with Windows"
+                              OffContent="Off" OnContent="On" Toggled="StartupToggleChanged" />
+                <StackPanel Grid.Row="2" Spacing="4">
+                    <TextBlock Text="Close to notification area" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock Text="Closing this window keeps display, wallpaper, tray, and hotkey services active. Use Exit DisplayCore from the tray to stop the app."
+                               TextWrapping="Wrap" MaxWidth="680" HorizontalAlignment="Left" />
+                    <TextBlock Text="Global profile hotkeys have no defaults. A polished shortcut editor remains deferred to the next UI follow-up."
+                               TextWrapping="Wrap" MaxWidth="680" HorizontalAlignment="Left" Margin="0,10,0,0" />
+                </StackPanel>
+            </Grid>
         </Grid>
-        <StackPanel Grid.Row="2" Spacing="8">
-            <TextBlock Text="Profiles" Style="{StaticResource SubtitleTextBlockStyle}" />
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBox x:Name="ProfileName" Width="260" PlaceholderText="Profile name" AutomationProperties.AutomationId="ProfileName" />
-                <Button Content="Save Current" Click="SaveProfileClicked" AutomationProperties.AutomationId="SaveCurrentProfile" />
-            </StackPanel>
-            <StackPanel x:Name="ProfileList" Spacing="6" />
-        </StackPanel>
-        <InfoBar x:Name="MessageBar" Grid.Row="3" IsOpen="False" IsClosable="False" />
-        <ScrollViewer x:Name="DisplayScroll" Grid.Row="4" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-            <StackPanel x:Name="DisplayCards" Spacing="12" />
-        </ScrollViewer>
-    </Grid>
+    </NavigationView>
 </Window>

@@ -101,6 +101,44 @@ public sealed class BackgroundUtilityTests
         Assert.AreEqual(profile.Id, tray.State!.LastAppliedProfileId);
     }
 
+    [TestMethod]
+    public async Task Settings_startup_change_updates_registration_and_tray_state()
+    {
+        var profile = Profile();
+        var profiles = new Profiles(profile, Applied());
+        var tray = new Tray();
+        var startup = new Startup();
+        using var controller = new BackgroundUtilityController(profiles, new(profiles), tray, startup,
+            new HotkeyService(new HotkeyStore(), new Registrar()), new Dispatcher(), new Window(), () => { });
+        await controller.InitializeAsync();
+
+        var result = await controller.SetStartupEnabledAsync(true);
+
+        Assert.IsTrue(result.Succeeded);
+        Assert.IsTrue(startup.Enabled);
+        Assert.IsTrue(controller.StartupEnabled);
+        Assert.IsTrue(tray.State!.StartWithWindows);
+    }
+
+    [TestMethod]
+    public async Task Settings_startup_failure_preserves_previous_state()
+    {
+        var profile = Profile();
+        var profiles = new Profiles(profile, Applied());
+        var tray = new Tray();
+        var startup = new Startup { ThrowOnSet = true };
+        using var controller = new BackgroundUtilityController(profiles, new(profiles), tray, startup,
+            new HotkeyService(new HotkeyStore(), new Registrar()), new Dispatcher(), new Window(), () => { });
+        await controller.InitializeAsync();
+
+        var result = await controller.SetStartupEnabledAsync(true);
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsFalse(result.Enabled);
+        Assert.IsFalse(controller.StartupEnabled);
+        Assert.AreEqual(UserNotificationSeverity.Error, tray.Notifications.Single().Severity);
+    }
+
     private static ProfileApplyResult Applied() =>
         new(ProfileApplyStatus.Applied, ["verified"], FinalTopologyVerified: true);
 
@@ -200,8 +238,14 @@ public sealed class BackgroundUtilityTests
 
     private sealed class Startup : IStartupRegistration
     {
-        public bool IsEnabled() => false;
-        public void SetEnabled(bool enabled) { }
+        public bool Enabled;
+        public bool ThrowOnSet;
+        public bool IsEnabled() => Enabled;
+        public void SetEnabled(bool enabled)
+        {
+            if (ThrowOnSet) throw new InvalidOperationException("fixture");
+            Enabled = enabled;
+        }
     }
 
     private sealed class Dispatcher : IUiDispatcher

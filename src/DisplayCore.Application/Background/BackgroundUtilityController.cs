@@ -22,15 +22,18 @@ public sealed class BackgroundUtilityController(
     IUiDispatcher dispatcher,
     IBackgroundWindow window,
     Action exit,
-    ILogger<BackgroundUtilityController>? logger = null) : IDisposable
+    ILogger<BackgroundUtilityController>? logger = null) : IBackgroundSettings, IDisposable
 {
     private readonly ILogger<BackgroundUtilityController> _logger = FailureIsolatedLogger.Wrap(logger);
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly SemaphoreSlim _startupGate = new(1, 1);
     private IReadOnlyList<DisplayProfile> _profiles = [];
     private bool _startupEnabled;
     private Guid? _lastApplied;
     private int _applying;
     private bool _disposed;
+
+    public bool StartupEnabled => Volatile.Read(ref _startupEnabled);
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
@@ -42,7 +45,7 @@ public sealed class BackgroundUtilityController(
         hotkeys.Pressed += OnHotkeyPressed;
 
         await ReloadProfilesAsync(cancellationToken);
-        try { _startupEnabled = startup.IsEnabled(); }
+        try { _startupEnabled = await Task.Run(startup.IsEnabled, cancellationToken); }
         catch (Exception exception)
         {
             _logger.LogError(exception, "Could not query Start with Windows registration.");
@@ -92,7 +95,8 @@ public sealed class BackgroundUtilityController(
 
     private void OnExitRequested(object? sender, EventArgs args) => dispatcher.TryEnqueue(exit);
 
-    private void OnStartupToggleRequested(object? sender, EventArgs args) => dispatcher.TryEnqueue(ToggleStartup);
+    private void OnStartupToggleRequested(object? sender, EventArgs args) =>
+        dispatcher.TryEnqueue(() => _ = SetStartupEnabledAsync(!StartupEnabled, _lifetime.Token));
 
     private void OnProfileRequested(object? sender, TrayProfileEventArgs args) =>
         dispatcher.TryEnqueue(() => _ = ApplyProfileAsync(args.ProfileId, ProfileCommandSource.Tray));
@@ -100,22 +104,32 @@ public sealed class BackgroundUtilityController(
     private void OnHotkeyPressed(object? sender, ProfileHotkeyEventArgs args) =>
         dispatcher.TryEnqueue(() => _ = ApplyProfileAsync(args.ProfileId, ProfileCommandSource.Hotkey));
 
-    private void ToggleStartup()
+    public async Task<StartupSettingResult> SetStartupEnabledAsync(bool enabled,
+        CancellationToken cancellationToken = default)
     {
-        if (_disposed) return;
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _startupGate.WaitAsync(cancellationToken);
         try
         {
-            startup.SetEnabled(!_startupEnabled);
-            _startupEnabled = startup.IsEnabled();
+            var actual = await Task.Run(() =>
+            {
+                startup.SetEnabled(enabled);
+                return startup.IsEnabled();
+            }, cancellationToken);
+            _startupEnabled = actual;
             _logger.LogInformation("Start with Windows {StartupState}.", _startupEnabled ? "enabled" : "disabled");
             UpdateTray();
+            return new(true, actual);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception exception)
         {
             _logger.LogError(exception, "Could not change Start with Windows registration.");
             SafeNotify("Unable to change startup setting",
                 "DisplayCore could not update Start with Windows.", UserNotificationSeverity.Error);
+            return new(false, StartupEnabled, "DisplayCore could not update Start with Windows.");
         }
+        finally { _startupGate.Release(); }
     }
 
     private async Task ApplyProfileAsync(Guid profileId, ProfileCommandSource source)

@@ -138,6 +138,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             _logger.LogError(exception, "Background utility initialization failed.");
             trayAvailable = false;
         }
+        window.ConfigureBackground(_background);
         _lifetime.Start(trayAvailable && IsBackground(args.Arguments));
     }
 

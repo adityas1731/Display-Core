@@ -1,0 +1,327 @@
+using DisplayCore.Application.Displays;
+using DisplayCore.Application.Presentation;
+using DisplayCore.Application.Profiles;
+using DisplayCore.Application.Wallpapers;
+using DisplayCore.Core.Displays;
+using DisplayCore.Core.Profiles;
+
+namespace DisplayCore.Platform.Windows.Tests;
+
+[TestClass]
+public sealed class DisplayPresentationTests
+{
+    [TestMethod]
+    public void Topology_normalizes_positive_coordinates()
+    {
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(Entry(Id(), "Left", 100, 200, 1920, 1080),
+            Entry(Id(), "Right", 2020, 200, 2560, 1440)));
+
+        var layout = model.Normalize();
+
+        Assert.AreEqual(0d, layout[0].X, 0.0001);
+        Assert.AreEqual(0d, layout[0].Y, 0.0001);
+        Assert.AreEqual(1d, layout[1].X + layout[1].Width, 0.0001);
+    }
+
+    [TestMethod]
+    public void Topology_normalizes_negative_coordinates()
+    {
+        var left = Id();
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(Entry(left, "Left", -1920, -300, 1920, 1080),
+            Entry(Id(), "Primary", 0, 0, 2560, 1440, primary: true)));
+
+        var layout = model.Normalize();
+
+        Assert.AreEqual(0d, layout.Single(item => item.Display.Identity == left).X, 0.0001);
+        Assert.IsTrue(layout.All(item => item.X is >= 0 and <= 1 && item.Y is >= 0 and <= 1));
+    }
+
+    [TestMethod]
+    public void Portrait_display_is_visually_taller_than_wide()
+    {
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(Entry(Id(), "Portrait", 0, 0, 1920, 1080,
+            orientation: DisplayOrientation.Portrait)));
+
+        var tile = model.Normalize().Single();
+
+        Assert.IsTrue(tile.Height > tile.Width);
+    }
+
+    [TestMethod]
+    public void Topology_supports_arbitrary_monitor_counts()
+    {
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(Enumerable.Range(0, 7)
+            .Select(index => Entry(Id(), $"Display {index}", index * 1280, 0, 1280, 720)).ToArray()));
+
+        Assert.AreEqual(7, model.Normalize().Count);
+    }
+
+    [TestMethod]
+    public void Primary_state_and_selection_use_persistent_identity()
+    {
+        var primary = Id();
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(Entry(Id(), "Other", -1920, 0, 1920, 1080),
+            Entry(primary, "Primary", 0, 0, 2560, 1440, primary: true)));
+
+        Assert.AreEqual(primary, model.SelectedIdentity);
+        Assert.IsTrue(model.SelectedDisplay!.IsPrimary);
+    }
+
+    [TestMethod]
+    public void Selected_monitor_survives_equivalent_snapshot_refresh()
+    {
+        var first = Id();
+        var second = Id();
+        var model = new DisplayTopologyViewModel();
+        var initial = Snapshot(Entry(first, "First", 0, 0, 1920, 1080, primary: true),
+            Entry(second, "Second", 1920, 0, 1920, 1080));
+        model.Update(initial);
+        model.Select(second);
+        var revision = model.Revision;
+
+        var changed = model.Update(initial with { CapturedAt = initial.CapturedAt.AddSeconds(1) });
+
+        Assert.IsFalse(changed);
+        Assert.AreEqual(revision, model.Revision);
+        Assert.AreEqual(second, model.SelectedIdentity);
+    }
+
+    [TestMethod]
+    public void Disconnected_monitor_is_removed_from_active_topology_and_retained_as_known()
+    {
+        var active = Id();
+        var disconnected = Id();
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(Entry(active, "Active", 0, 0, 1920, 1080, primary: true),
+            Entry(disconnected, "Docked", 1920, 0, 1920, 1080)));
+
+        var snapshot = Snapshot(Entry(active, "Active", 0, 0, 1920, 1080, primary: true));
+        snapshot = snapshot with { KnownDisplays = [Known(active, "Active", true), Known(disconnected, "Docked", false)] };
+        model.Update(snapshot);
+
+        Assert.AreEqual(1, model.Displays.Count);
+        Assert.IsTrue(model.KnownDisplays.Single(item => item.Identity == disconnected).IsAvailable == false);
+    }
+
+    [TestMethod]
+    public void Pending_drag_changes_only_the_presentation_model_and_cancel_restores_discovery()
+    {
+        var identity = Id();
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(Entry(identity, "Display", 0, 0, 1920, 1080, primary: true)));
+
+        Assert.IsTrue(model.MovePending(identity, new(320, -120)));
+        Assert.AreEqual(new DesktopPosition(320, -120), model.SelectedDisplay!.Position);
+        Assert.IsTrue(model.HasPendingChanges);
+        Assert.IsFalse(model.CanApplyPendingLayout);
+        Assert.IsFalse(model.ExposePendingLayoutEditing);
+
+        Assert.IsTrue(model.CancelPending());
+        Assert.AreEqual(new DesktopPosition(0, 0), model.SelectedDisplay!.Position);
+        Assert.IsFalse(model.HasPendingChanges);
+    }
+
+    [TestMethod]
+    public void Selected_display_details_are_read_only_human_friendly_values()
+    {
+        var identity = Id();
+        var entry = Entry(identity, "Portrait display", -1080, 120, 1080, 1920, primary: true,
+            orientation: DisplayOrientation.PortraitFlipped) with
+        {
+            Wallpaper = new(@"C:\Wallpapers\mountain.jpg", null, "fixture", true,
+                WallpaperRestoreState.Current, null)
+        };
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(entry));
+
+        var details = model.SelectedDetails!;
+
+        Assert.AreEqual("1080 × 1920", details.Resolution);
+        Assert.AreEqual("60 Hz", details.RefreshRate);
+        Assert.AreEqual("Portrait (flipped)", details.Orientation);
+        Assert.AreEqual("Active · Primary", details.Status);
+        Assert.AreEqual("-1080, 120", details.Position);
+        Assert.AreEqual(identity.ToString(), details.PersistentIdentity);
+        Assert.AreEqual("mountain.jpg · Current", details.Wallpaper);
+    }
+
+    [TestMethod]
+    public void Equivalent_snapshot_does_not_discard_pending_drag_or_trigger_update()
+    {
+        var identity = Id();
+        var snapshot = Snapshot(Entry(identity, "Display", 0, 0, 1920, 1080, primary: true));
+        var model = new DisplayTopologyViewModel();
+        model.Update(snapshot);
+        model.MovePending(identity, new(100, 100));
+
+        Assert.IsFalse(model.Update(snapshot with { CapturedAt = snapshot.CapturedAt.AddMinutes(1) }));
+        Assert.AreEqual(new DesktopPosition(100, 100), model.SelectedDisplay!.Position);
+    }
+
+    [TestMethod]
+    public void Profile_preview_uses_names_geometry_primary_and_disabled_members()
+    {
+        var primary = Id();
+        var disabled = Id();
+        var now = DateTimeOffset.UtcNow;
+        var profile = new DisplayProfile(Guid.NewGuid(), "Work", [
+            new(primary, true, true, new(0, 0), new(2560, 1440), new(180, 1), DisplayOrientation.Landscape),
+            new(disabled, false, false, new(2560, 0), new(1080, 1920), new(60, 1), DisplayOrientation.Portrait)
+        ], now, now);
+
+        var preview = ProfilePresentation.CreatePreview(profile,
+            [new(primary, "Samsung", true, IdentityConfidence.Exact),
+             new(disabled, "Dell", false, IdentityConfidence.Strong)]);
+
+        Assert.AreEqual(1, preview.EnabledCount);
+        Assert.AreEqual("Samsung", preview.PrimaryName);
+        Assert.AreEqual(1, preview.EnabledLayout.Count);
+        Assert.IsFalse(preview.Displays.Single(item => item.Identity == disabled).Enabled);
+    }
+
+    [TestMethod]
+    public void Current_profile_requires_a_complete_verified_identity_and_topology_match()
+    {
+        var identity = Id();
+        var profile = Profile(identity);
+        var current = new DisplayPresentation(identity, "Display", true, true, new(1920, 1080),
+            new(60000, 1000), new(0, 0), DisplayOrientation.Landscape, DisplayConnection.DisplayPort, null, null);
+
+        Assert.IsTrue(ProfilePresentation.MatchesCurrent(profile, [current]));
+        Assert.IsFalse(ProfilePresentation.MatchesCurrent(profile, [current with { Position = new(10, 0) }]));
+        Assert.IsFalse(ProfilePresentation.MatchesCurrent(profile, [current with { Identity = null }]));
+    }
+
+    [TestMethod]
+    public void Wallpaper_only_warning_is_not_surfaced_as_a_profile_warning()
+    {
+        var warning = "Unresolved: 0 attached wallpaper monitors match device evidence.";
+        var entry = Entry(Id(), "Display", 0, 0, 1920, 1080, primary: true) with
+        {
+            Wallpaper = new(null, null, "fixture", true, WallpaperRestoreState.Unavailable, warning)
+        };
+
+        var warnings = PageWarningPresenter.Create(new(DateTimeOffset.UtcNow, [entry], [warning]));
+
+        Assert.AreEqual(0, warnings.Profiles.Count);
+        Assert.AreEqual(0, warnings.Displays.Count);
+        Assert.AreEqual("Wallpaper information is temporarily unavailable for one or more displays.",
+            warnings.Wallpapers.Single());
+    }
+
+    [TestMethod]
+    public void Resolved_snapshot_removes_stale_wallpaper_warning()
+    {
+        var entry = Entry(Id(), "Display", 0, 0, 1920, 1080, primary: true);
+        var transient = entry with
+        {
+            Wallpaper = new(null, null, "fixture", true, WallpaperRestoreState.Unavailable, "temporary mapping detail")
+        };
+        Assert.AreEqual(1, PageWarningPresenter.Create(Snapshot(transient)).Wallpapers.Count);
+
+        var resolved = entry with
+        {
+            Wallpaper = new(@"C:\Wallpapers\resolved.jpg", null, "fixture", true, WallpaperRestoreState.Current, null)
+        };
+
+        Assert.AreEqual(0, PageWarningPresenter.Create(Snapshot(resolved)).Wallpapers.Count);
+    }
+
+    [TestMethod]
+    public void Duplicate_wallpaper_warnings_are_deduplicated_and_sanitized()
+    {
+        const string raw = "Unresolved: 2 attached wallpaper monitors match device evidence.";
+        var first = Entry(Id(), "First", 0, 0, 1920, 1080, primary: true) with
+        {
+            Wallpaper = new(null, null, "fixture", true, WallpaperRestoreState.Unavailable, raw)
+        };
+        var second = Entry(Id(), "Second", 1920, 0, 1920, 1080) with
+        {
+            Wallpaper = new(null, null, "fixture", true, WallpaperRestoreState.Unavailable, raw)
+        };
+
+        var warnings = PageWarningPresenter.Create(new(DateTimeOffset.UtcNow, [first, second], [raw, raw]));
+
+        Assert.AreEqual(1, warnings.Wallpapers.Count);
+        Assert.IsFalse(warnings.Wallpapers.Single().Contains("attached wallpaper monitors", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Profile_blocking_identity_warning_remains_visible()
+    {
+        var entry = Entry(Id(), "Ambiguous", 0, 0, 1920, 1080, primary: true) with
+        {
+            Identity = new(null, IdentityResult.Ambiguous, IdentityConfidence.Ambiguous, "fixture", [])
+        };
+
+        var warnings = PageWarningPresenter.Create(Snapshot(entry));
+
+        Assert.AreEqual(1, warnings.Profiles.Count);
+        StringAssert.Contains(warnings.Profiles.Single(), "trusted persistent identity");
+    }
+
+    [TestMethod]
+    public async Task Profile_page_routes_apply_through_shared_command_service()
+    {
+        var profile = Profile(Id());
+        var service = new Profiles(profile);
+        var model = new ProfilesViewModel(service, new ProfileCommandService(service));
+        await model.LoadAsync([], []);
+
+        var outcome = await model.ApplyAsync(profile.Id);
+
+        Assert.IsTrue(outcome.Result!.Succeeded);
+        Assert.AreEqual(1, service.ApplyCalls);
+        Assert.AreEqual(profile.Id, model.LastAppliedProfileId);
+    }
+
+    private static DisplayIdentity Id() => DisplayIdentity.Create();
+
+    private static DisplayEntry Entry(DisplayIdentity identity, string name, int x, int y, uint width, uint height,
+        bool primary = false, DisplayOrientation orientation = DisplayOrientation.Landscape)
+    {
+        var detected = new DetectedDisplay(identity.Value.GetHashCode(), name, "transient", true, primary,
+            new(width, height), new(60, 1), new(x, y), orientation, DisplayConnection.DisplayPort, null, null);
+        return new(detected, [])
+        {
+            Identity = new(identity, IdentityResult.Matched, IdentityConfidence.Exact, "fixture", [])
+        };
+    }
+
+    private static DisplaySnapshot Snapshot(params DisplayEntry[] displays) =>
+        new(DateTimeOffset.UtcNow, displays, []);
+
+    private static KnownDisplayState Known(DisplayIdentity identity, string name, bool available)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new(new(identity, name, new(), IdentityConfidence.Exact, now, now, null), available);
+    }
+
+    private static DisplayProfile Profile(DisplayIdentity identity)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new(Guid.NewGuid(), "Profile", [new(identity, true, true, new(0, 0), new(1920, 1080),
+            new(60, 1), DisplayOrientation.Landscape)], now, now);
+    }
+
+    private sealed class Profiles(DisplayProfile profile) : IDisplayProfileService
+    {
+        public int ApplyCalls;
+        public Task<IReadOnlyList<DisplayProfile>> ListAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DisplayProfile>>([profile]);
+        public Task<DisplayProfile> CaptureAsync(string name, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task DeleteAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ProfileApplyResult> ApplyAsync(Guid id, CancellationToken cancellationToken = default)
+        {
+            ApplyCalls++;
+            return Task.FromResult(new ProfileApplyResult(ProfileApplyStatus.Applied, ["verified"],
+                FinalTopologyVerified: true));
+        }
+    }
+}
