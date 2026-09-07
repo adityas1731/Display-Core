@@ -1,4 +1,5 @@
 using DisplayCore.Application.Background;
+using DisplayCore.Application.Appearance;
 using DisplayCore.Application.Displays;
 using DisplayCore.Application.Presentation;
 using DisplayCore.Application.Profiles;
@@ -6,6 +7,10 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Windowing;
+using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace DisplayCore.App;
 
@@ -17,9 +22,11 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private IDisplayProfileService? _profiles;
     private ProfilesViewModel? _profilePresentation;
     private IBackgroundSettings? _backgroundSettings;
+    private AppearanceSettings? _appearanceSettings;
     private Func<bool>? _closeRequested;
     private string? _notificationWarning;
-    private bool _refreshing, _pendingRefresh, _closed, _allowClose, _updatingStartup, _detailsDialogOpen;
+    private bool _refreshing, _pendingRefresh, _closed, _allowClose, _updatingStartup, _updatingAppearance,
+        _detailsDialogOpen;
 
     public MainWindow()
     {
@@ -27,12 +34,22 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1120, 820));
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
+        PrimaryNavigation.ActualThemeChanged += OnActualThemeChanged;
     }
 
     public event EventHandler? ProfilesChanged;
     public event EventHandler? ReallyClosed;
 
     public void ConfigureCloseRequest(Func<bool> closeRequested) => _closeRequested = closeRequested;
+
+    public void ConfigureAppearance(AppearanceSettings settings)
+    {
+        _appearanceSettings = settings;
+        _updatingAppearance = true;
+        AppearanceSelector.SelectedIndex = AppearancePresentation.ToIndex(settings.Current);
+        _updatingAppearance = false;
+        ApplyAppearance(settings.Current);
+    }
 
     public void ConfigureBackground(IBackgroundSettings settings)
     {
@@ -179,15 +196,24 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
 
         foreach (var display in unavailable)
         {
-            var panel = new StackPanel { Spacing = 2 };
-            panel.Children.Add(new TextBlock { Text = display.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            var panel = new StackPanel { Spacing = 3 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = display.Name,
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyStrongTextStyle"]
+            });
             panel.Children.Add(new TextBlock
             {
                 Text = $"Unavailable / disconnected · {display.Identity}",
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["CaptionTextBlockStyle"],
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataTextStyle"],
                 TextWrapping = TextWrapping.Wrap
             });
-            KnownDisplaysList.Children.Add(panel);
+            KnownDisplaysList.Children.Add(new Border
+            {
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSurfaceStyle"],
+                Padding = new Thickness(12, 10, 12, 10),
+                Child = panel
+            });
         }
     }
 
@@ -196,17 +222,43 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         WallpaperList.Children.Clear();
         foreach (var display in _topology.Displays)
         {
-            var row = new Grid { Padding = new Thickness(0, 8, 0, 8), ColumnSpacing = 16 };
+            var row = new Grid { ColumnSpacing = 16 };
             row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            var text = new StackPanel { Spacing = 2 };
-            text.Children.Add(new TextBlock { Text = display.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            text.Children.Add(new TextBlock { Text = display.WallpaperFileName ?? "No confirmed image" });
+            var text = new StackPanel { Spacing = 4 };
+            text.Children.Add(new TextBlock
+            {
+                Text = display.Name,
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyStrongTextStyle"]
+            });
+            text.Children.Add(new TextBlock
+            {
+                Text = display.WallpaperFileName ?? "No confirmed image",
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyTextStyle"]
+            });
             row.Children.Add(text);
-            var state = new TextBlock { Text = display.WallpaperState ?? "Unavailable", VerticalAlignment = VerticalAlignment.Center };
+            var state = new Border
+            {
+                Background = ResourceBrush("DisplayCoreSurfaceSecondaryBrush"),
+                BorderBrush = ResourceBrush("DisplayCoreBorderBrush"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 3, 8, 3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = display.WallpaperState ?? "Unavailable",
+                    Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataTextStyle"]
+                }
+            };
             Grid.SetColumn(state, 1);
             row.Children.Add(state);
-            WallpaperList.Children.Add(row);
+            WallpaperList.Children.Add(new Border
+            {
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSurfaceStyle"],
+                Padding = new Thickness(16, 13, 16, 13),
+                Child = row
+            });
         }
     }
 
@@ -234,7 +286,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                 Title = details.Name,
                 Content = content,
                 CloseButtonText = "Close",
-                DefaultButton = ContentDialogButton.Close
+                DefaultButton = ContentDialogButton.Close,
+                RequestedTheme = PrimaryNavigation.ActualTheme
             };
             await dialog.ShowAsync();
         }
@@ -247,7 +300,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         group.Children.Add(new TextBlock
         {
             Text = label,
-            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["CaptionTextBlockStyle"]
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataLabelStyle"]
         });
         group.Children.Add(new TextBlock
         {
@@ -255,7 +308,11 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = selectable
         });
-        parent.Children.Add(group);
+        parent.Children.Add(new Border
+        {
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreInfoSurfaceStyle"],
+            Child = group
+        });
     }
 
     private async void SaveProfileClicked(object sender, RoutedEventArgs args)
@@ -297,43 +354,83 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         ProfileList.Children.Clear();
         foreach (var item in _profilePresentation.Profiles)
         {
-            var row = new Grid { ColumnSpacing = 8, Padding = new Thickness(0, 4, 0, 4) };
+            var selected = item.Preview.Profile.Id == _profilePresentation.SelectedProfileId;
+            var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             var select = new Button
             {
                 Tag = item.Preview.Profile.Id,
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreQuietButtonStyle"],
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
-                Background = ResourceBrush(item.Preview.Profile.Id == _profilePresentation.SelectedProfileId
-                    ? "SubtleFillColorSecondaryBrush" : "SubtleFillColorTransparentBrush")
+                VerticalAlignment = VerticalAlignment.Stretch
             };
-            var summary = new StackPanel { Spacing = 2 };
-            summary.Children.Add(new TextBlock { Text = item.Preview.Profile.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            var state = item.MatchesCurrent ? "Current · verified" : item.IsLastApplied ? "Last applied" : null;
+            var summary = new StackPanel { Spacing = 5 };
             summary.Children.Add(new TextBlock
             {
-                Text = $"{item.Preview.EnabledCount} enabled display{(item.Preview.EnabledCount == 1 ? "" : "s")}" +
-                    (state is null ? string.Empty : $" · {state}"),
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["CaptionTextBlockStyle"]
+                Text = item.Preview.Profile.Name,
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyStrongTextStyle"]
             });
+            var metadata = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            metadata.Children.Add(new TextBlock
+            {
+                Text = $"{item.Preview.EnabledCount} enabled display{(item.Preview.EnabledCount == 1 ? "" : "s")}",
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataTextStyle"],
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var state = item.MatchesCurrent ? "Current · verified" : item.IsLastApplied ? "Last applied" : null;
+            if (state is not null) metadata.Children.Add(CreateProfileStatusBadge(state, item.MatchesCurrent));
+            summary.Children.Add(metadata);
             select.Content = summary;
             select.Click += ProfileSelectedClicked;
-            AutomationProperties.SetName(select, $"{item.Preview.Profile.Name}, {item.Preview.EnabledCount} enabled displays");
-            var apply = new Button { Content = "Apply", Tag = item.Preview.Profile.Id, VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(select, $"{item.Preview.Profile.Name}, {item.Preview.EnabledCount} enabled displays"
+                + (state is null ? string.Empty : $", {state}") + (selected ? ", selected" : string.Empty));
+            var apply = new Button
+            {
+                Content = "Apply", Tag = item.Preview.Profile.Id, VerticalAlignment = VerticalAlignment.Center,
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["AccentButtonStyle"]
+            };
             apply.Click += ApplyProfileClicked;
-            var delete = new Button { Content = "Delete", Tag = item.Preview.Profile.Id, VerticalAlignment = VerticalAlignment.Center };
+            var delete = new Button
+            {
+                Content = "Delete", Tag = item.Preview.Profile.Id, VerticalAlignment = VerticalAlignment.Center,
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreDangerButtonStyle"]
+            };
             delete.Click += DeleteProfileClicked;
             Grid.SetColumn(apply, 1);
             Grid.SetColumn(delete, 2);
             row.Children.Add(select);
             row.Children.Add(apply);
             row.Children.Add(delete);
-            ProfileList.Children.Add(row);
+            ProfileList.Children.Add(new Border
+            {
+                Background = ResourceBrush(selected ? "DisplayCoreAccentSoftBrush" : "DisplayCoreSurfaceBrush"),
+                BorderBrush = ResourceBrush(selected ? "DisplayCoreAccentBorderBrush" : "DisplayCoreBorderBrush"),
+                BorderThickness = new Thickness(selected ? 2 : 1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(selected ? 9 : 10, 7, 10, 7),
+                Child = row
+            });
         }
         RenderProfilePreview();
     }
+
+    private static Border CreateProfileStatusBadge(string text, bool current) => new()
+    {
+        Background = ResourceBrush(current ? "DisplayCoreAccentSoftBrush" : "DisplayCoreSurfaceSecondaryBrush"),
+        BorderBrush = ResourceBrush(current ? "DisplayCoreAccentBorderBrush" : "DisplayCoreBorderBrush"),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(8),
+        Padding = new Thickness(6, 1, 6, 1),
+        Child = new TextBlock
+        {
+            Text = text,
+            FontSize = 11,
+            Foreground = ResourceBrush(current ? "DisplayCoreAccentBrush" : "DisplayCoreTextSecondaryBrush")
+        }
+    };
 
     private void ProfileSelectedClicked(object sender, RoutedEventArgs args)
     {
@@ -376,7 +473,9 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
 
     private void SetProfileButtonsEnabled(bool enabled)
     {
-        foreach (var button in ProfileList.Children.OfType<Grid>().SelectMany(row => row.Children.OfType<Button>()))
+        foreach (var button in ProfileList.Children.OfType<Border>()
+                     .Select(surface => surface.Child).OfType<Grid>()
+                     .SelectMany(row => row.Children.OfType<Button>()))
             button.IsEnabled = enabled;
     }
 
@@ -434,6 +533,97 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         finally { if (!_closed) StartupToggle.IsEnabled = true; }
+    }
+
+    private async void AppearanceSelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_updatingAppearance || _appearanceSettings is null) return;
+        var requested = AppearancePresentation.FromIndex(AppearanceSelector.SelectedIndex);
+        await ApplyAppearanceWithTransitionAsync(requested);
+        try { await _appearanceSettings.SetAsync(requested, _lifetime.Token); }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (AppearanceSettingsException exception)
+        {
+            _updatingAppearance = true;
+            AppearanceSelector.SelectedIndex = AppearancePresentation.ToIndex(_appearanceSettings.Current);
+            _updatingAppearance = false;
+            await ApplyAppearanceWithTransitionAsync(_appearanceSettings.Current);
+            ShowMessage("Unable to save appearance", exception.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private async Task ApplyAppearanceWithTransitionAsync(AppearancePreference preference)
+    {
+        if (_closed || !new UISettings().AnimationsEnabled)
+        {
+            ApplyAppearance(preference);
+            return;
+        }
+
+        await AnimateShellOpacityAsync(0.88, 60);
+        ApplyAppearance(preference);
+        await AnimateShellOpacityAsync(1, 120);
+    }
+
+    private Task AnimateShellOpacityAsync(double opacity, int milliseconds)
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var animation = new DoubleAnimation
+        {
+            To = opacity,
+            Duration = new Duration(TimeSpan.FromMilliseconds(milliseconds)),
+            EnableDependentAnimation = true
+        };
+        var storyboard = new Storyboard();
+        storyboard.Children.Add(animation);
+        Storyboard.SetTarget(animation, PrimaryNavigation);
+        Storyboard.SetTargetProperty(animation, "Opacity");
+        storyboard.Completed += (_, _) => completion.TrySetResult();
+        storyboard.Begin();
+        return completion.Task;
+    }
+
+    private void ApplyAppearance(AppearancePreference preference)
+    {
+        PrimaryNavigation.RequestedTheme = preference switch
+        {
+            AppearancePreference.Light => ElementTheme.Light,
+            AppearancePreference.Dark => ElementTheme.Dark,
+            _ => ElementTheme.Default
+        };
+        UpdateTitleBar();
+    }
+
+    private void OnActualThemeChanged(FrameworkElement sender, object args)
+    {
+        UpdateTitleBar();
+        TopologySurface.RefreshTheme();
+        ProfilePreviewSurface.RefreshTheme();
+        if (_profilePresentation is not null) RenderProfiles();
+        if (_topology.Displays.Count > 0)
+        {
+            RenderKnownDisplays();
+            RenderWallpapers();
+        }
+    }
+
+    private void UpdateTitleBar()
+    {
+        if (!AppWindowTitleBar.IsCustomizationSupported()) return;
+        var dark = PrimaryNavigation.ActualTheme == ElementTheme.Dark;
+        var background = dark ? Color.FromArgb(255, 30, 29, 35) : Color.FromArgb(255, 246, 244, 240);
+        var foreground = dark ? Color.FromArgb(255, 242, 240, 246) : Color.FromArgb(255, 37, 35, 40);
+        var hover = dark ? Color.FromArgb(255, 52, 49, 61) : Color.FromArgb(255, 230, 226, 235);
+        AppWindow.TitleBar.BackgroundColor = background;
+        AppWindow.TitleBar.ForegroundColor = foreground;
+        AppWindow.TitleBar.InactiveBackgroundColor = background;
+        AppWindow.TitleBar.InactiveForegroundColor = dark
+            ? Color.FromArgb(255, 174, 170, 182)
+            : Color.FromArgb(255, 105, 100, 111);
+        AppWindow.TitleBar.ButtonBackgroundColor = background;
+        AppWindow.TitleBar.ButtonForegroundColor = foreground;
+        AppWindow.TitleBar.ButtonHoverBackgroundColor = hover;
+        AppWindow.TitleBar.ButtonHoverForegroundColor = foreground;
     }
 
     private void ShowMessage(string title, string message, InfoBarSeverity severity)

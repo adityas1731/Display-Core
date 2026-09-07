@@ -21,6 +21,8 @@ public sealed class DisplayTopologySurface : Canvas
         Render();
     }
 
+    public void RefreshTheme() => Render();
+
     private void Render()
     {
         Children.Clear();
@@ -47,58 +49,71 @@ public sealed class DisplayTopologySurface : Canvas
 
     private Button CreateButton(DisplayPresentation display, double width, double height)
     {
-        var content = new StackPanel { Spacing = 2, Margin = new Thickness(4) };
+        var selected = display.Identity == _model?.SelectedIdentity;
+        var content = new StackPanel { Spacing = 6, Margin = new Thickness(5) };
         content.Children.Add(new TextBlock
         {
             Text = display.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontSize = 14, Foreground = ResourceBrush("DisplayCoreTextPrimaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap
         });
         if (height >= 72)
             content.Children.Add(new TextBlock
             {
                 Text = $"{display.Resolution.Width} × {display.Resolution.Height}",
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["CaptionTextBlockStyle"]
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataTextStyle"]
             });
-        if (display.IsPrimary)
-            content.Children.Add(new TextBlock
-            {
-                Text = height >= 50 ? "PRIMARY" : "★", FontSize = 11,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
-            });
-        var selected = display.Identity == _model?.SelectedIdentity;
+        if (height >= 88 && (display.IsPrimary || selected))
+        {
+            var badges = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+            if (display.IsPrimary) badges.Children.Add(CreateBadge("Primary", accent: false));
+            if (selected) badges.Children.Add(CreateBadge("Selected", accent: true));
+            content.Children.Add(badges);
+        }
         var button = new Button
         {
             Tag = display.Identity, Content = content, Width = width, Height = height,
-            MinWidth = 0, MinHeight = 0, Padding = new Thickness(2),
+            MinWidth = 0, MinHeight = 0, Padding = new Thickness(4), CornerRadius = new CornerRadius(8),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
             BorderThickness = new Thickness(selected ? 2 : 1),
-            BorderBrush = ResourceBrush(selected ? "AccentFillColorDefaultBrush" : "DividerStrokeColorDefaultBrush")
+            BorderBrush = ResourceBrush(selected ? "DisplayCoreAccentBorderBrush" : "DisplayCoreBorderBrush"),
+            Background = ResourceBrush(selected ? "DisplayCoreDisplaySelectedBrush" : "DisplayCoreDisplaySurfaceBrush"),
+            UseSystemFocusVisuals = true
         };
         button.Click += TileClicked;
         AutomationProperties.SetName(button,
             $"{display.Name}, {display.Resolution.Width} by {display.Resolution.Height}, "
-            + $"{(display.IsPrimary ? "primary display" : "display")}, position {display.Position.X}, {display.Position.Y}");
-        AutomationProperties.SetHelpText(button, "Select this physical display to view its information.");
+            + $"{(display.IsPrimary ? "primary display" : "display")}, position {display.Position.X}, {display.Position.Y}"
+            + (selected ? ", selected" : string.Empty));
+        AutomationProperties.SetHelpText(button, selected
+            ? "Selected physical display. Its information is shown below."
+            : "Select this physical display to view its information.");
         return button;
     }
+
+    private static Border CreateBadge(string text, bool accent) => new()
+    {
+        Background = ResourceBrush(accent ? "DisplayCoreAccentSoftBrush" : "DisplayCoreBadgeBrush"),
+        BorderBrush = ResourceBrush(accent ? "DisplayCoreAccentBorderBrush" : "DisplayCoreBorderBrush"),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(8),
+        Padding = new Thickness(6, 2, 6, 2),
+        Child = new TextBlock
+        {
+            Text = text,
+            FontSize = 11,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = ResourceBrush(accent ? "DisplayCoreAccentBrush" : "DisplayCoreTextSecondaryBrush")
+        }
+    };
 
     private void TileClicked(object sender, RoutedEventArgs args)
     {
         if (_model is not null && sender is Button { Tag: DisplayIdentity identity } && _model.Select(identity))
         {
-            UpdateSelection();
+            Render();
             SelectionChanged?.Invoke(this, EventArgs.Empty);
-        }
-    }
-
-    private void UpdateSelection()
-    {
-        foreach (var button in Children.OfType<Button>())
-        {
-            var selected = button.Tag is DisplayIdentity identity && identity == _model?.SelectedIdentity;
-            button.BorderThickness = new Thickness(selected ? 2 : 1);
-            button.BorderBrush = ResourceBrush(selected ? "AccentFillColorDefaultBrush" : "DividerStrokeColorDefaultBrush");
         }
     }
 

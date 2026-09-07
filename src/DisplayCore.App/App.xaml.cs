@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Windows.AppLifecycle;
 using Windows.ApplicationModel.Activation;
 using DisplayCore.Application.Background;
+using DisplayCore.Application.Appearance;
 using DisplayCore.Application.Displays;
 using DisplayCore.Application.Hotkeys;
 using DisplayCore.Platform.Windows.Displays;
@@ -65,8 +66,17 @@ public partial class App : Microsoft.UI.Xaml.Application
             _logger.LogWarning("Persistent logging is unavailable; DisplayCore will continue without file logs: {LoggingError}",
                 loggingError);
 
+        var appearance = new AppearanceSettings(
+            new JsonAppearancePreferenceStore(JsonAppearancePreferenceStore.DefaultPath));
+        try { await appearance.LoadAsync(); }
+        catch (AppearanceSettingsException exception)
+        {
+            _logger.LogWarning(exception, "Appearance preference could not be loaded; using System appearance.");
+        }
+
         var window = new MainWindow();
         _window = window;
+        window.ConfigureAppearance(appearance);
         IDisplayChangeSource changes;
         string? notificationWarning = null;
         try

@@ -18,6 +18,8 @@ public sealed class ProfileTopologyPreviewSurface : Canvas
         Render();
     }
 
+    public void RefreshTheme() => Render();
+
     private void Render()
     {
         Children.Clear();
@@ -30,13 +32,32 @@ public sealed class ProfileTopologyPreviewSurface : Canvas
         var originY = (ActualHeight - maxY * unit) / 2;
         foreach (var tile in _layout)
         {
+            var content = new StackPanel { Spacing = 4 };
+            content.Children.Add(new TextBlock
+            {
+                Text = tile.Display.Name,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = ResourceBrush("DisplayCoreTextPrimaryBrush")
+            });
+            if (tile.Display.IsPrimary && tile.Height * unit >= 60)
+                content.Children.Add(new TextBlock
+                {
+                    Text = "Primary",
+                    FontSize = 11,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = ResourceBrush("DisplayCoreAccentBrush")
+                });
             var border = new Border
             {
                 Width = Math.Max(1, tile.Width * unit - 4), Height = Math.Max(1, tile.Height * unit - 4),
                 BorderThickness = new Thickness(tile.Display.IsPrimary ? 2 : 1),
-                BorderBrush = ResourceBrush(tile.Display.IsPrimary ? "AccentFillColorDefaultBrush" : "DividerStrokeColorDefaultBrush"),
-                Background = ResourceBrush("SubtleFillColorSecondaryBrush"), Padding = new Thickness(6),
-                Child = new TextBlock { Text = tile.Display.Name, TextTrimming = TextTrimming.CharacterEllipsis }
+                BorderBrush = ResourceBrush(tile.Display.IsPrimary
+                    ? "DisplayCoreAccentBorderBrush" : "DisplayCoreBorderBrush"),
+                Background = ResourceBrush("DisplayCoreDisplaySurfaceBrush"),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8),
+                Child = content
             };
             SetLeft(border, originX + tile.X * unit + 2);
             SetTop(border, originY + tile.Y * unit + 2);
