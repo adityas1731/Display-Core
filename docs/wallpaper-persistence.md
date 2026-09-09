@@ -20,6 +20,20 @@ Assignments use a separate schema-versioned file:
 
 Each record contains the DisplayCore ID, wallpaper path, first-assigned time, last-confirmed time, and optional last-restored time. A null path represents a remembered no-image choice, not a query failure. The store validates size, schema, unique IDs, paths, and timestamps; uses an exclusive inter-process lock; writes a same-directory temporary file; flushes it; and atomically replaces the registry while retaining `wallpapers.json.bak`. Invalid or future-schema data is reported without rewriting the source file. A failed save is not exposed as successfully captured state.
 
+## Local wallpaper library
+
+The Wallpapers page imports individual local images or recursively discovers supported images in a selected folder. DisplayCore records references to the original files; it does not move, copy, edit, or delete them. The schema-versioned library is stored separately from both physical display identities and per-display assignments:
+
+```text
+%LOCALAPPDATA%\DisplayCore\wallpaper-library.json
+```
+
+Each library item has a generated library ID, its original absolute path, filename, pixel dimensions, derived landscape/portrait/square orientation, and import time. Loading validates the schema, size, unique IDs and paths, and required metadata. Saves use a flushed same-directory temporary file and atomic replacement. Search is local, case-insensitive, and deterministically ordered by filename and path; orientation filtering uses the recorded dimensions.
+
+Availability is checked against the original path whenever the library is presented or an apply is requested. A renamed, moved, disconnected, or deleted source remains in the library as unavailable rather than being removed or treated as applicable. T010 does not generate thumbnail caches or copy personal images into DisplayCore storage.
+
+The UI targets a persistent DisplayCore `DisplayIdentity`, including known displays that are currently disconnected. Apply is enabled only for a currently connected, trusted physical identity. The workflow validates and decodes the file, asks the existing `IDesktopWallpaper` provider to re-resolve that identity and set the native per-monitor wallpaper, then reads the native state back. Only an exact path confirmation for the intended display updates the existing `wallpapers.json` assignment. Mutation or readback failure never manufactures app-only success, and successful apply starts the existing bounded convergence window.
+
 ## Reconciliation rules
 
 Capture and unattended restore require an active, uniquely resolved identity with Strong or Exact confidence and an unambiguous wallpaper-monitor mapping. Probable, ambiguous, insufficient, unavailable, and unmapped observations are diagnostic-only.
@@ -40,6 +54,8 @@ Wallpaper COM, mapping, registry, or apply failures add warnings to the display 
 
 ## Known limitations
 
+- The local library is path-based. T010 does not relocate missing files, generate managed copies, compare image content, edit/crop/transcode images, or provide slideshows and scheduling.
+- Wall Archives browsing, downloading, accounts, online search, and metadata synchronization remain deferred.
 - `IDesktopWallpaper` exposes a global position mode; T005 does not emulate per-monitor crop or style behavior.
 - Multiple simultaneous differing assignments are treated as topology-induced divergence. This favors preservation over interpreting a bulk manual edit as independent intent.
 - A wallpaper is stored by file path. If another application replaces the contents at that path, DisplayCore cannot distinguish that from the same assignment.

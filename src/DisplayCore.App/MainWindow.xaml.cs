@@ -3,12 +3,17 @@ using DisplayCore.Application.Appearance;
 using DisplayCore.Application.Displays;
 using DisplayCore.Application.Presentation;
 using DisplayCore.Application.Profiles;
+using DisplayCore.Application.Wallpapers;
+using DisplayCore.Core.Displays;
+using DisplayCore.Core.Wallpapers;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Windowing;
+using Windows.Storage.Pickers;
 using Windows.UI;
 using Windows.UI.ViewManagement;
 
@@ -23,10 +28,15 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private ProfilesViewModel? _profilePresentation;
     private IBackgroundSettings? _backgroundSettings;
     private AppearanceSettings? _appearanceSettings;
+    private WallpaperLibraryService? _wallpaperLibrary;
+    private WallpaperApplyService? _wallpaperApply;
+    private DisplaySnapshot? _lastSnapshot;
+    private Guid? _selectedWallpaperId;
+    private DisplayIdentity? _selectedWallpaperTarget;
     private Func<bool>? _closeRequested;
     private string? _notificationWarning;
     private bool _refreshing, _pendingRefresh, _closed, _allowClose, _updatingStartup, _updatingAppearance,
-        _detailsDialogOpen;
+        _detailsDialogOpen, _updatingWallpaperUi, _applyingWallpaper;
 
     public MainWindow()
     {
@@ -57,6 +67,13 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         _updatingStartup = true;
         StartupToggle.IsOn = settings.StartupEnabled;
         _updatingStartup = false;
+    }
+
+    public void ConfigureWallpapers(WallpaperLibraryService library, WallpaperApplyService apply)
+    {
+        _wallpaperLibrary = library;
+        _wallpaperApply = apply;
+        _ = LoadWallpaperLibraryAsync();
     }
 
     public void StartDiscovery(DisplayDiscoveryService discovery, IDisplayProfileService profiles,
@@ -107,6 +124,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                 _pendingRefresh = false;
                 var snapshot = await _discovery.RefreshAsync(_lifetime.Token);
                 if (_closed) return;
+                _lastSnapshot = snapshot;
                 RenderPageWarnings(snapshot);
                 if (_topology.Update(snapshot))
                 {
@@ -219,7 +237,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
 
     private void RenderWallpapers()
     {
-        WallpaperList.Children.Clear();
+        RenderWallpaperLibrary();
+        WallpaperStateList.Children.Clear();
         foreach (var display in _topology.Displays)
         {
             var row = new Grid { ColumnSpacing = 16 };
@@ -253,12 +272,271 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             };
             Grid.SetColumn(state, 1);
             row.Children.Add(state);
-            WallpaperList.Children.Add(new Border
+            WallpaperStateList.Children.Add(new Border
             {
                 Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSurfaceStyle"],
-                Padding = new Thickness(16, 13, 16, 13),
+                Padding = new Thickness(12, 10, 12, 10),
                 Child = row
             });
+        }
+    }
+
+    private async Task LoadWallpaperLibraryAsync()
+    {
+        if (_wallpaperLibrary is null || _closed) return;
+        try
+        {
+            await _wallpaperLibrary.LoadAsync(_lifetime.Token);
+            if (!_closed) RenderWallpapers();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (WallpaperLibraryException exception)
+        {
+            if (!_closed) ShowMessage("Wallpaper library unavailable", exception.Message, InfoBarSeverity.Warning);
+        }
+    }
+
+    private void RenderWallpaperLibrary()
+    {
+        if (_wallpaperLibrary is null) return;
+        var filter = WallpaperOrientationSelector.SelectedIndex switch
+        {
+            1 => WallpaperOrientationFilter.Landscape,
+            2 => WallpaperOrientationFilter.Portrait,
+            3 => WallpaperOrientationFilter.Square,
+            _ => WallpaperOrientationFilter.All
+        };
+        var items = _wallpaperLibrary.Search(WallpaperSearch.Text, filter);
+        if (_selectedWallpaperId is { } selected && items.All(item => item.Item.Id != selected))
+            _selectedWallpaperId = null;
+        WallpaperGallery.Items.Clear();
+        foreach (var entry in items) WallpaperGallery.Items.Add(CreateWallpaperCard(entry));
+        WallpaperEmptyText.Text = _wallpaperLibrary.Items.Count == 0
+            ? "Import wallpaper files to build your local library."
+            : "No imported wallpapers match this search.";
+        WallpaperEmptyText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        RenderWallpaperTargets();
+        RenderSelectedWallpaper();
+    }
+
+    private Button CreateWallpaperCard(WallpaperLibraryEntry entry)
+    {
+        var selected = entry.Item.Id == _selectedWallpaperId;
+        var content = new Grid { RowSpacing = 7, Margin = new Thickness(2) };
+        content.RowDefinitions.Add(new() { Height = new GridLength(112) });
+        content.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        content.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        FrameworkElement preview;
+        if (entry.IsAvailable)
+        {
+            preview = new Image
+            {
+                Source = new BitmapImage(new Uri(entry.Item.Path)) { DecodePixelWidth = 180 },
+                Stretch = Stretch.UniformToFill
+            };
+        }
+        else
+        {
+            preview = new Grid
+            {
+                Background = ResourceBrush("DisplayCoreSurfaceSecondaryBrush"),
+                Children =
+                {
+                    new StackPanel
+                    {
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Spacing = 5,
+                        Children =
+                        {
+                            new FontIcon { Glyph = "\uE783", FontSize = 24 },
+                            new TextBlock { Text = "Unavailable", FontSize = 12 }
+                        }
+                    }
+                }
+            };
+        }
+        content.Children.Add(new Border { CornerRadius = new CornerRadius(6), Child = preview });
+        var name = new TextBlock
+        {
+            Text = entry.Item.FileName,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyStrongTextStyle"]
+        };
+        Grid.SetRow(name, 1);
+        content.Children.Add(name);
+        var details = new TextBlock
+        {
+            Text = $"{entry.Item.Width} × {entry.Item.Height} · {entry.Item.Orientation}",
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataTextStyle"]
+        };
+        Grid.SetRow(details, 2);
+        content.Children.Add(details);
+        var button = new Button
+        {
+            Tag = entry.Item.Id,
+            Width = 180,
+            Height = 180,
+            Margin = new Thickness(0, 0, 10, 10),
+            Padding = new Thickness(8),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+            Background = ResourceBrush(selected ? "DisplayCoreAccentSoftBrush" : "DisplayCoreSurfaceBrush"),
+            BorderBrush = ResourceBrush(selected ? "DisplayCoreAccentBorderBrush" : "DisplayCoreBorderBrush"),
+            BorderThickness = new Thickness(selected ? 2 : 1),
+            Content = content
+        };
+        button.Click += WallpaperSelectedClicked;
+        AutomationProperties.SetName(button, $"{entry.Item.FileName}, {entry.Item.Width} by {entry.Item.Height}, "
+            + (entry.IsAvailable ? "available" : "unavailable") + (selected ? ", selected" : string.Empty));
+        return button;
+    }
+
+    private void RenderWallpaperTargets()
+    {
+        var known = _topology.KnownDisplays
+            .Select(display => (Identity: display.Identity, Name: display.Name,
+                IsAvailable: _topology.Displays.Any(current => current.Identity == display.Identity)))
+            .Concat(_topology.Displays.Where(display => display.Identity is not null
+                    && _topology.KnownDisplays.All(knownDisplay => knownDisplay.Identity != display.Identity))
+                .Select(display => (Identity: display.Identity!.Value, Name: display.Name, IsAvailable: true)))
+            .OrderBy(display => display.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (_selectedWallpaperTarget is not { } selected
+            || known.All(display => display.Identity != selected))
+            _selectedWallpaperTarget = _topology.Displays.FirstOrDefault(display => display.IsPrimary)?.Identity
+                ?? (known.FirstOrDefault(display => display.IsAvailable) is var first && first.Identity.Value != Guid.Empty
+                    ? first.Identity : null);
+        _updatingWallpaperUi = true;
+        WallpaperTargetDisplay.Items.Clear();
+        foreach (var display in known)
+        {
+            var item = new ComboBoxItem
+            {
+                Content = display.Name + (display.IsAvailable ? string.Empty : " — disconnected"),
+                Tag = display.Identity
+            };
+            WallpaperTargetDisplay.Items.Add(item);
+            if (display.Identity == _selectedWallpaperTarget) WallpaperTargetDisplay.SelectedItem = item;
+        }
+        _updatingWallpaperUi = false;
+    }
+
+    private void RenderSelectedWallpaper()
+    {
+        var entry = _selectedWallpaperId is { } id ? _wallpaperLibrary?.Find(id) : null;
+        SelectedWallpaperName.Text = entry?.FileName ?? "Select an image";
+        SelectedWallpaperDetails.Text = entry is null ? string.Empty
+            : $"{entry.Width} × {entry.Height} · {entry.Orientation}";
+        ApplyWallpaperButton.IsEnabled = !_applyingWallpaper && entry is not null
+            && _wallpaperLibrary?.Items.SingleOrDefault(item => item.Item.Id == entry.Id)?.IsAvailable == true
+            && _selectedWallpaperTarget is { } target && _lastSnapshot?.Displays.Any(display =>
+                display.Identity?.Id == target && WallpaperReconciliationService.IsEligible(display)) == true;
+    }
+
+    private void WallpaperSelectedClicked(object sender, RoutedEventArgs args)
+    {
+        if (sender is not Button { Tag: Guid id }) return;
+        _selectedWallpaperId = id;
+        RenderWallpapers();
+    }
+
+    private void WallpaperSearchChanged(object sender, TextChangedEventArgs args) => RenderWallpaperLibrary();
+    private void WallpaperOrientationChanged(object sender, SelectionChangedEventArgs args) => RenderWallpaperLibrary();
+
+    private void WallpaperTargetChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_updatingWallpaperUi) return;
+        _selectedWallpaperTarget = WallpaperTargetDisplay.SelectedItem is ComboBoxItem { Tag: DisplayIdentity id }
+            ? id : null;
+        RenderSelectedWallpaper();
+    }
+
+    private async void ImportWallpaperFilesClicked(object sender, RoutedEventArgs args)
+    {
+        if (_wallpaperLibrary is null) return;
+        try
+        {
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
+            foreach (var extension in new[] { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff" })
+                picker.FileTypeFilter.Add(extension);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var selected = await picker.PickMultipleFilesAsync();
+            if (selected.Count > 0) await ImportWallpapersAsync(selected.Select(file => file.Path));
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception)
+        { if (!_closed) ShowMessage("Unable to import wallpapers", exception.Message, InfoBarSeverity.Error); }
+    }
+
+    private async void ImportWallpaperFolderClicked(object sender, RoutedEventArgs args)
+    {
+        if (_wallpaperLibrary is null) return;
+        try
+        {
+            var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var selected = await picker.PickSingleFolderAsync();
+            if (selected is null) return;
+            var result = await _wallpaperLibrary.ImportFolderAsync(selected.Path, _lifetime.Token);
+            ShowWallpaperImportResult(result);
+            RenderWallpapers();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (WallpaperLibraryException exception)
+        { if (!_closed) ShowMessage("Unable to import folder", exception.Message, InfoBarSeverity.Error); }
+        catch (Exception exception)
+        { if (!_closed) ShowMessage("Unable to import folder", exception.Message, InfoBarSeverity.Error); }
+    }
+
+    private async Task ImportWallpapersAsync(IEnumerable<string> paths)
+    {
+        if (_wallpaperLibrary is null) return;
+        try
+        {
+            var result = await _wallpaperLibrary.ImportFilesAsync(paths, _lifetime.Token);
+            ShowWallpaperImportResult(result);
+            RenderWallpapers();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (WallpaperLibraryException exception)
+        { if (!_closed) ShowMessage("Unable to import wallpapers", exception.Message, InfoBarSeverity.Error); }
+    }
+
+    private void ShowWallpaperImportResult(WallpaperImportResult result)
+    {
+        if (_closed) return;
+        var skipped = result.AlreadyImported + result.Unsupported + result.Failed.Count;
+        var message = skipped == 0 ? string.Empty
+            : $"Skipped {skipped}: {result.AlreadyImported} already imported, {result.Unsupported} unsupported, "
+              + $"{result.Failed.Count} unreadable.";
+        ShowMessage(result.Added == 1 ? "1 wallpaper imported" : $"{result.Added} wallpapers imported",
+            message, result.Added > 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+    }
+
+    private async void ApplyWallpaperClicked(object sender, RoutedEventArgs args)
+    {
+        if (_wallpaperApply is null || _wallpaperLibrary is null || _lastSnapshot is null
+            || _selectedWallpaperId is not { } imageId || _selectedWallpaperTarget is not { } target) return;
+        var image = _wallpaperLibrary.Find(imageId);
+        if (image is null) return;
+        _applyingWallpaper = true;
+        RenderSelectedWallpaper();
+        try
+        {
+            var result = await _wallpaperApply.ApplyAsync(target, image, _lastSnapshot, _lifetime.Token);
+            if (_closed) return;
+            ShowMessage(result.Succeeded ? "Wallpaper applied" : "Unable to apply wallpaper", result.Message,
+                result.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error);
+            if (result.Succeeded) await RefreshAsync();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception)
+        { if (!_closed) ShowMessage("Unable to apply wallpaper", exception.Message, InfoBarSeverity.Error); }
+        finally
+        {
+            _applyingWallpaper = false;
+            if (!_closed) RenderSelectedWallpaper();
         }
     }
 

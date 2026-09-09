@@ -186,16 +186,68 @@
                         <EntranceThemeTransition FromVerticalOffset="8" IsStaggeringEnabled="False" />
                     </TransitionCollection>
                 </Grid.Transitions>
-                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                <StackPanel Spacing="2">
-                    <TextBlock Text="Wallpapers" Style="{StaticResource DisplayCorePageTitleTextStyle}" />
-                    <TextBlock Text="Current per-display wallpaper state. Choosing images arrives in T010."
-                               Style="{StaticResource DisplayCoreBodyTextStyle}" />
-                </StackPanel>
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                <Grid>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Wallpapers" Style="{StaticResource DisplayCorePageTitleTextStyle}" />
+                        <TextBlock Text="Import local images and assign one to each connected display."
+                                   Style="{StaticResource DisplayCoreBodyTextStyle}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Content="Import files" Click="ImportWallpaperFilesClicked"
+                                Style="{StaticResource AccentButtonStyle}" />
+                        <Button Content="Import folder" Click="ImportWallpaperFolderClicked"
+                                Style="{StaticResource DisplayCoreQuietButtonStyle}" />
+                    </StackPanel>
+                </Grid>
                 <InfoBar x:Name="WallpaperWarningBar" Grid.Row="1" IsOpen="False" IsClosable="True" Severity="Warning" />
-                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-                    <StackPanel x:Name="WallpaperList" Spacing="10" />
-                </ScrollViewer>
+                <Grid Grid.Row="2" ColumnSpacing="10">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="190" /></Grid.ColumnDefinitions>
+                    <TextBox x:Name="WallpaperSearch" PlaceholderText="Search imported wallpapers"
+                             TextChanged="WallpaperSearchChanged" />
+                    <ComboBox x:Name="WallpaperOrientationSelector" Grid.Column="1" SelectedIndex="0"
+                              SelectionChanged="WallpaperOrientationChanged" HorizontalAlignment="Stretch">
+                        <x:String>All orientations</x:String>
+                        <x:String>Landscape</x:String>
+                        <x:String>Portrait</x:String>
+                        <x:String>Square</x:String>
+                    </ComboBox>
+                </Grid>
+                <Grid Grid.Row="3" ColumnSpacing="20">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="360" /><ColumnDefinition Width="300" /></Grid.ColumnDefinitions>
+                    <Grid>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="WallpaperGallery">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><ItemsWrapGrid ItemWidth="190" ItemHeight="190" /></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <TextBlock x:Name="WallpaperEmptyText" Text="Import wallpaper files to build your local library."
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
+                                   Style="{StaticResource DisplayCoreBodyTextStyle}" />
+                    </Grid>
+                    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="12">
+                            <TextBlock Text="Assignment" Style="{StaticResource DisplayCoreSectionTitleTextStyle}" />
+                            <ComboBox x:Name="WallpaperTargetDisplay" Header="Display" HorizontalAlignment="Stretch"
+                                      SelectionChanged="WallpaperTargetChanged" />
+                            <Border Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="14">
+                                <StackPanel Spacing="5">
+                                    <TextBlock Text="Selected image" Style="{StaticResource DisplayCoreMetadataLabelStyle}" />
+                                    <TextBlock x:Name="SelectedWallpaperName" Text="Select an image"
+                                               Style="{StaticResource DisplayCoreBodyStrongTextStyle}" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="SelectedWallpaperDetails" Style="{StaticResource DisplayCoreMetadataTextStyle}" />
+                                </StackPanel>
+                            </Border>
+                            <Button x:Name="ApplyWallpaperButton" Content="Apply wallpaper" Click="ApplyWallpaperClicked"
+                                    Style="{StaticResource AccentButtonStyle}" IsEnabled="False"
+                                    HorizontalAlignment="Stretch" />
+                            <TextBlock Text="Current display state" Style="{StaticResource DisplayCoreSectionTitleTextStyle}" Margin="0,8,0,0" />
+                            <StackPanel x:Name="WallpaperStateList" Spacing="8" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
             </Grid>
 
             <Grid x:Name="SettingsPage" Grid.Row="1" Visibility="Collapsed" RowSpacing="18">

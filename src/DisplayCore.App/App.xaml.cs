@@ -93,11 +93,19 @@ public partial class App : Microsoft.UI.Xaml.Application
             new WindowsDisplayProvider(loggerFactory.CreateLogger<WindowsDisplayProvider>()),
             new JsonDisplayRegistryStore(JsonDisplayRegistryStore.DefaultPath),
             loggerFactory.CreateLogger<IdentityDisplayProvider>());
-        var wallpaperProvider = new WallpaperReconciliationService(provider, new WindowsWallpaperProvider(),
-            new JsonWallpaperStore(JsonWallpaperStore.DefaultPath),
+        var nativeWallpapers = new WindowsWallpaperProvider();
+        var wallpaperAssignments = new JsonWallpaperStore(JsonWallpaperStore.DefaultPath);
+        var wallpaperProvider = new WallpaperReconciliationService(provider, nativeWallpapers,
+            wallpaperAssignments,
             logger: loggerFactory.CreateLogger<WallpaperReconciliationService>());
         var refreshSource = new WallpaperRefreshSource(changes,
             logger: loggerFactory.CreateLogger<WallpaperRefreshSource>());
+        var wallpaperImages = new WindowsWallpaperImageCatalog();
+        var wallpaperLibrary = new WallpaperLibraryService(
+            new JsonWallpaperLibraryStore(JsonWallpaperLibraryStore.DefaultPath), wallpaperImages);
+        var wallpaperApply = new WallpaperApplyService(nativeWallpapers, wallpaperAssignments,
+            wallpaperImages, refreshSource);
+        window.ConfigureWallpapers(wallpaperLibrary, wallpaperApply);
         var profiles = new DisplayProfileService(wallpaperProvider,
             new JsonDisplayProfileStore(JsonDisplayProfileStore.DefaultPath),
             new WindowsDisplayProfileApplier(loggerFactory.CreateLogger<WindowsDisplayProfileApplier>()),
