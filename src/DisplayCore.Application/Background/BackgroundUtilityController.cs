@@ -102,7 +102,25 @@ public sealed class BackgroundUtilityController(
         dispatcher.TryEnqueue(() => _ = ApplyProfileAsync(args.ProfileId, ProfileCommandSource.Tray));
 
     private void OnHotkeyPressed(object? sender, ProfileHotkeyEventArgs args) =>
-        dispatcher.TryEnqueue(() => _ = ApplyProfileAsync(args.ProfileId, ProfileCommandSource.Hotkey));
+        dispatcher.TryEnqueue(() => _ = ExecuteHotkeyAsync(args));
+
+    private async Task ExecuteHotkeyAsync(ProfileHotkeyEventArgs args)
+    {
+        if (_disposed) return;
+        if (args.Action == HotkeyAction.OpenDisplayCore) { window.ShowAndActivate(); return; }
+        if (args.Action == HotkeyAction.OpenWallpapers) { window.OpenWallpapers(); return; }
+        try
+        {
+            await ReloadProfilesAsync(_lifetime.Token);
+            var target = args.Action == HotkeyAction.ApplyProfile ? args.ProfileId
+                : HotkeyNavigation.Step(_profiles, commands.LastAppliedProfileId ?? commands.ObservedProfileId ?? _lastApplied,
+                    args.Action == HotkeyAction.PreviousProfile ? -1 : 1);
+            if (target is { } id) await ApplyProfileAsync(id, ProfileCommandSource.Hotkey);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception)
+        { _logger.LogError(exception, "Hotkey action failed."); SafeNotify("Hotkey unavailable", "The action could not complete.", UserNotificationSeverity.Warning); }
+    }
 
     public async Task<StartupSettingResult> SetStartupEnabledAsync(bool enabled,
         CancellationToken cancellationToken = default)

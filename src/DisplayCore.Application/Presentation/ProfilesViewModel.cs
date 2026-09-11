@@ -10,19 +10,28 @@ public sealed class ProfilesViewModel(IDisplayProfileService profiles, ProfileCo
     private IReadOnlyList<DisplayPresentation> _currentDisplays = [];
 
     public IReadOnlyList<ProfileListPresentation> Profiles { get; private set; } = [];
+    public int Revision { get; private set; }
     public Guid? SelectedProfileId { get; private set; }
     public Guid? LastAppliedProfileId { get; private set; }
     public bool IsBusy { get; private set; }
 
-    public async Task LoadAsync(IReadOnlyList<KnownDisplayPresentation> knownDisplays,
+    public async Task<bool> LoadAsync(IReadOnlyList<KnownDisplayPresentation> knownDisplays,
         IReadOnlyList<DisplayPresentation> currentDisplays, CancellationToken cancellationToken = default)
     {
+        var wallpaperPresentationChanged = !WallpaperPresentationEquivalent(_currentDisplays, currentDisplays);
         _knownDisplays = knownDisplays;
         _currentDisplays = currentDisplays;
         var stored = await profiles.ListAsync(cancellationToken);
-        Profiles = stored.Select(Create).ToArray();
+        var next = stored.Select(Create).ToArray();
+        var changed = wallpaperPresentationChanged || !Equivalent(Profiles, next);
+        if (changed)
+        {
+            Profiles = next;
+            Revision++;
+        }
         if (SelectedProfileId is not { } selected || Profiles.All(item => item.Preview.Profile.Id != selected))
             SelectedProfileId = Profiles.FirstOrDefault()?.Preview.Profile.Id;
+        return changed;
     }
 
     public bool Select(Guid profileId)
@@ -59,4 +68,34 @@ public sealed class ProfilesViewModel(IDisplayProfileService profiles, ProfileCo
         ProfilePresentation.CreatePreview(profile, _knownDisplays),
         ProfilePresentation.MatchesCurrent(profile, _currentDisplays),
         profile.Id == LastAppliedProfileId);
+
+    private static bool Equivalent(IReadOnlyList<ProfileListPresentation> left,
+        IReadOnlyList<ProfileListPresentation> right)
+    {
+        if (left.Count != right.Count) return false;
+        for (var index = 0; index < left.Count; index++)
+        {
+            var first = left[index];
+            var second = right[index];
+            if (first.MatchesCurrent != second.MatchesCurrent || first.IsLastApplied != second.IsLastApplied
+                || first.Preview.Profile.Id != second.Preview.Profile.Id
+                || !string.Equals(first.Preview.Profile.Name, second.Preview.Profile.Name, StringComparison.Ordinal)
+                || !first.Preview.Displays.SequenceEqual(second.Preview.Displays)) return false;
+        }
+        return true;
+    }
+
+    private static bool WallpaperPresentationEquivalent(IReadOnlyList<DisplayPresentation> left,
+        IReadOnlyList<DisplayPresentation> right)
+    {
+        if (left.Count != right.Count) return false;
+        var first = left.OrderBy(display => display.Identity?.Value).ToArray();
+        var second = right.OrderBy(display => display.Identity?.Value).ToArray();
+        for (var index = 0; index < first.Length; index++)
+            if (first[index].Identity != second[index].Identity
+                || !string.Equals(first[index].CurrentWallpaperPath, second[index].CurrentWallpaperPath,
+                    StringComparison.OrdinalIgnoreCase)
+                || first[index].CurrentWallpaperAvailable != second[index].CurrentWallpaperAvailable) return false;
+        return true;
+    }
 }

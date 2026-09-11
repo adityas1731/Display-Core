@@ -65,14 +65,68 @@ public sealed class WallpaperRefreshSourceTests
         Assert.AreEqual(4, Volatile.Read(ref callbacks), "Two notifications share the restarted window and only its two follow-ups run.");
     }
 
+    [TestMethod]
+    public async Task Resume_connection_notification_starts_protected_bounded_convergence()
+    {
+        var native = new FakeChanges();
+        using var source = CreateSource(native, maximumFollowups: 2);
+        var protectedStarts = 0;
+        var callbacks = 0;
+        source.ConnectionTransitionStarted += (_, _) => Interlocked.Increment(ref protectedStarts);
+        source.Changed += (_, _) =>
+        {
+            Interlocked.Increment(ref callbacks);
+            source.Reconciled(StableSnapshot());
+        };
+
+        native.RaiseConnection();
+        await WaitUntilAsync(() => Volatile.Read(ref callbacks) >= 2);
+
+        Assert.AreEqual(1, protectedStarts);
+        Assert.AreEqual(2, callbacks);
+    }
+
+    [TestMethod]
+    public async Task Exhausted_convergence_announces_exactly_one_final_attempt_then_stops()
+    {
+        var native = new FakeChanges();
+        using var source = CreateSource(native, maximumFollowups: 2);
+        var finalAttempts = 0;
+        var callbacks = 0;
+        source.FinalAttemptStarting += (_, _) => Interlocked.Increment(ref finalAttempts);
+        source.Changed += (_, _) =>
+        {
+            Interlocked.Increment(ref callbacks);
+            source.Reconciled(UnstableSnapshot());
+        };
+
+        native.RaiseConnection();
+        await WaitUntilAsync(() => Volatile.Read(ref callbacks) == 3);
+        await Task.Delay(75);
+
+        Assert.AreEqual(1, finalAttempts);
+        Assert.AreEqual(3, callbacks);
+    }
+
     [DataTestMethod]
     [DataRow(0x007eu, 0u, null, true)]
     [DataRow(0x0219u, 7u, null, true)]
     [DataRow(0x001au, 20u, null, true)]
+    [DataRow(0x0218u, 0x12u, null, true)]
+    [DataRow(0x0218u, 7u, null, true)]
     [DataRow(0x001au, 0u, "Control Panel\\Desktop", true)]
     [DataRow(0x001au, 0u, "Environment", false)]
     public void Native_source_recognizes_display_device_and_wallpaper_events(uint message, uint parameter, string? setting, bool expected)
         => Assert.AreEqual(expected, WindowsDisplayChangeSource.IsRelevantMessage(message, parameter, setting));
+
+    [DataTestMethod]
+    [DataRow(0x007eu, 0u, true)]
+    [DataRow(0x0219u, 0x8000u, true)]
+    [DataRow(0x0218u, 0x12u, true)]
+    [DataRow(0x001au, 20u, false)]
+    public void Native_source_only_marks_connection_and_resume_messages_as_connection_churn(
+        uint message, uint parameter, bool expected) =>
+        Assert.AreEqual(expected, WindowsDisplayChangeSource.IsConnectionMessage(message, parameter));
 
     private static WallpaperRefreshSource CreateSource(FakeChanges native, int maximumFollowups) =>
         new(native, null, TimeProvider.System, TimeSpan.FromMilliseconds(15), TimeSpan.FromMilliseconds(15),
@@ -98,10 +152,16 @@ public sealed class WallpaperRefreshSourceTests
         Assert.IsTrue(condition(), "Timed out waiting for bounded scheduler callbacks.");
     }
 
-    private sealed class FakeChanges : IDisplayChangeSource
+    private sealed class FakeChanges : IDisplayChangeSource, IDisplayConnectionChangeSource
     {
         public event EventHandler? Changed;
+        public event EventHandler? ConnectionChanged;
         public void Raise() => Changed?.Invoke(this, EventArgs.Empty);
+        public void RaiseConnection()
+        {
+            ConnectionChanged?.Invoke(this, EventArgs.Empty);
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
         public void Dispose() { }
     }
 }

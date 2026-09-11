@@ -4,7 +4,7 @@ using DisplayCore.Core.Wallpapers;
 
 namespace DisplayCore.Application.Wallpapers;
 
-public enum WallpaperReadState { Image, NoImage, Unmapped, Unavailable }
+public enum WallpaperReadState { Image, NoImage, Unmapped, Transient, Unavailable }
 public enum WallpaperRestoreState { Settling, Ineligible, Unavailable, Candidate, Captured, Current, Pending, Restored, Blocked, NoImage }
 
 // EnumerationId correlates entries within this single snapshot only. It is never a persisted key or an apply target.
@@ -39,7 +39,8 @@ public interface IWallpaperDecisionSink
 public interface IWallpaperProvider
 {
     Task<WallpaperInspection> InspectAsync(IReadOnlyList<DisplayEntry> displays, CancellationToken cancellationToken = default);
-    // Implementations must revalidate identity and mapping before writing; never apply to a null/global target.
+    // Implementations must revalidate identity and mapping immediately before writing, then verify native
+    // readback before returning; never apply to a null/global target.
     Task ApplyAsync(DisplayEntry display, string path, CancellationToken cancellationToken = default);
     bool FileExists(string path);
 }
@@ -53,4 +54,6 @@ public interface IWallpaperStoreSession : IAsyncDisposable
     IReadOnlyList<WallpaperAssignment> Assignments { get; }
     Task SaveAsync(IReadOnlyList<WallpaperAssignment> assignments, CancellationToken cancellationToken = default);
 }
-public sealed class WallpaperException(string message, Exception? innerException = null) : Exception(message, innerException);
+public class WallpaperException(string message, Exception? innerException = null) : Exception(message, innerException);
+public sealed class WallpaperTransientException(string message, Exception? innerException = null)
+    : WallpaperException(message, innerException);

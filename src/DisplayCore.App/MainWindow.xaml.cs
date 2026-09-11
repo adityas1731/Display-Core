@@ -4,17 +4,18 @@ using DisplayCore.Application.Displays;
 using DisplayCore.Application.Presentation;
 using DisplayCore.Application.Profiles;
 using DisplayCore.Application.Wallpapers;
+using DisplayCore.Application.Hotkeys;
 using DisplayCore.Core.Displays;
 using DisplayCore.Core.Wallpapers;
+using DisplayCore.Platform.Windows;
+using DisplayCore.App.Controls;
+using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
-using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Windowing;
-using Windows.Storage.Pickers;
-using Windows.UI;
 using Windows.UI.ViewManagement;
 
 namespace DisplayCore.App;
@@ -23,930 +24,521 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
 {
     private readonly DisplayTopologyViewModel _topology = new();
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly ManualRefreshPresentation _manualRefresh = new();
+    private readonly RefreshInteractionState _refreshState = new();
+    private readonly DispatcherTimer _relativeTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    private readonly SemaphoreSlim _themeGate = new(1, 1);
+    private readonly WindowsWindowSizeGuard _windowSizeGuard;
     private DisplayDiscoveryService? _discovery;
     private IDisplayProfileService? _profiles;
+    private ProfileCommandService? _commands;
     private ProfilesViewModel? _profilePresentation;
     private IBackgroundSettings? _backgroundSettings;
     private AppearanceSettings? _appearanceSettings;
+    private DisplayAliases? _aliases;
+    private HotkeyService? _hotkeys;
     private WallpaperLibraryService? _wallpaperLibrary;
     private WallpaperApplyService? _wallpaperApply;
+    private IWallpaperImageCatalog? _wallpaperImages;
     private DisplaySnapshot? _lastSnapshot;
     private Guid? _selectedWallpaperId;
-    private DisplayIdentity? _selectedWallpaperTarget;
+    private DisplayIdentity? _selectedWallpaperTarget, _editingAlias;
     private Func<bool>? _closeRequested;
     private string? _notificationWarning;
-    private bool _refreshing, _pendingRefresh, _closed, _allowClose, _updatingStartup, _updatingAppearance,
-        _detailsDialogOpen, _updatingWallpaperUi, _applyingWallpaper;
+    private bool _ready, _pendingRefresh, _closed, _allowClose, _updatingStartup, _updatingAppearance,
+        _updatingWallpaperUi, _applyingWallpaper;
+    private Storyboard? _refreshAnimation;
+    private Storyboard? _globalAppearanceAnimation, _settingsAppearanceAnimation;
+    private DisplayIdentity? _renderedWallpaperIdentity;
+    private string? _renderedWallpaperPath;
+    private bool _renderedWallpaperAvailable;
+    private bool _hasPresentedSnapshot;
+    private int _toastVersion;
 
     public MainWindow()
     {
         InitializeComponent();
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1120, 820));
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        _ready = true;
+        var windowHandle = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        _windowSizeGuard = new WindowsWindowSizeGuard(windowHandle);
+        AttachWheelRouting();
+        var initialSize = WindowsWindowSizeGuard.RecommendedInitialSize(windowHandle);
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(initialSize.Width, initialSize.Height));
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
         PrimaryNavigation.ActualThemeChanged += OnActualThemeChanged;
+        PrimaryNavigation.DisplayModeChanged += (_, _) =>
+            RunningStatusText.Visibility = PrimaryNavigation.DisplayMode == NavigationViewDisplayMode.Expanded
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        _relativeTimer.Tick += (_, _) => UpdatedText.Text = _manualRefresh.Text;
+        ApplicationVersion.Text = "Version " + (typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "Unavailable");
+        foreach (var action in Enum.GetValues<HotkeyAction>())
+            HotkeyActionSelector.Items.Add(new ComboBoxItem { Content = HotkeyNavigation.ActionName(action), Tag = action });
+        HotkeyActionSelector.SelectedIndex = 0;
+        Navigate("Dashboard");
     }
 
     public event EventHandler? ProfilesChanged;
     public event EventHandler? ReallyClosed;
-
     public void ConfigureCloseRequest(Func<bool> closeRequested) => _closeRequested = closeRequested;
-
-    public void ConfigureAppearance(AppearanceSettings settings)
-    {
-        _appearanceSettings = settings;
-        _updatingAppearance = true;
-        AppearanceSelector.SelectedIndex = AppearancePresentation.ToIndex(settings.Current);
-        _updatingAppearance = false;
-        ApplyAppearance(settings.Current);
-    }
-
-    public void ConfigureBackground(IBackgroundSettings settings)
-    {
-        _backgroundSettings = settings;
-        _updatingStartup = true;
-        StartupToggle.IsOn = settings.StartupEnabled;
-        _updatingStartup = false;
-    }
-
+    public void ConfigureAppearance(AppearanceSettings settings) { _appearanceSettings = settings; SyncAppearance(settings.Current); }
+    public void ConfigureBackground(IBackgroundSettings settings) { _backgroundSettings = settings; SyncStartup(); }
+    public void ConfigureInterface(DisplayAliases aliases, HotkeyService hotkeys, IWallpaperImageCatalog images, bool loggingAvailable)
+    { _aliases = aliases; _hotkeys = hotkeys; _wallpaperImages = images; LoggingStatus.Text = loggingAvailable ? "Local diagnostic logging is active." : "File logging is unavailable.";
+        if (_lastSnapshot is not null) { _topology.Update(_lastSnapshot, _aliases); RenderDisplays(); _ = ReloadProfilesAsync(); } RenderHotkeys(); }
     public void ConfigureWallpapers(WallpaperLibraryService library, WallpaperApplyService apply)
-    {
-        _wallpaperLibrary = library;
-        _wallpaperApply = apply;
-        _ = LoadWallpaperLibraryAsync();
-    }
-
+    { _wallpaperLibrary = library; _wallpaperApply = apply; _ = LoadWallpaperLibraryAsync(); }
     public void StartDiscovery(DisplayDiscoveryService discovery, IDisplayProfileService profiles,
         ProfileCommandService profileCommands, string? notificationWarning)
     {
-        _discovery = discovery;
-        _profiles = profiles;
-        _profilePresentation = new(profiles, profileCommands);
-        _notificationWarning = notificationWarning;
+        _discovery = discovery; _profiles = profiles; _commands = profileCommands;
+        _profilePresentation = new(profiles, profileCommands); _notificationWarning = notificationWarning;
         discovery.DisplaysChanged += OnDisplaysChanged;
         _ = RefreshAsync();
-        _ = ReloadProfilesAsync();
     }
-
+    private void Navigate(string page)
+    {
+        var item = PrimaryNavigation.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => Equals(i.Tag, page));
+        PrimaryNavigation.SelectedItem = item;
+        ShowPage(page);
+    }
     private void NavigationSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    { if (_ready) ShowPage(args.SelectedItemContainer?.Tag as string ?? "Dashboard"); }
+    private void ShowPage(string page)
     {
-        var page = args.SelectedItemContainer?.Tag as string ?? "Displays";
-        DisplaysPage.Visibility = page == "Displays" ? Visibility.Visible : Visibility.Collapsed;
-        ProfilesPage.Visibility = page == "Profiles" ? Visibility.Visible : Visibility.Collapsed;
-        WallpapersPage.Visibility = page == "Wallpapers" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsPage.Visibility = page == "Settings" ? Visibility.Visible : Visibility.Collapsed;
-        if (page == "Profiles") _ = ReloadProfilesAsync();
-        if (page == "Settings" && _backgroundSettings is { } settings)
+        if (page != "Dashboard" && _dashboardProfilesOpen) _ = SetDashboardProfilesAsync(false);
+        if (page != "Wallpapers" && _wallpaperPanelOpen) _ = SetWallpaperPanelAsync(false);
+        foreach (var pair in new (FrameworkElement Element, string Page)[] { (DashboardPage, "Dashboard"), (DisplaysPage, "Displays"),
+            (ProfilesPage, "Profiles"), (WallpapersPage, "Wallpapers"), (HotkeysPage, "Hotkeys"), (SettingsPage, "Settings") })
+            pair.Element.Visibility = pair.Page == page ? Visibility.Visible : Visibility.Collapsed;
+        if (page == "Profiles")
         {
-            _updatingStartup = true;
-            StartupToggle.IsOn = settings.StartupEnabled;
-            _updatingStartup = false;
+            _ = ReloadProfilesAsync();
         }
+        if (page == "Wallpapers") RenderWallpapers();
+        if (page == "Hotkeys") RenderHotkeys();
+        if (page == "Settings") SyncStartup();
+        if (page == "Dashboard") UpdatedText.Text = _manualRefresh.Text;
     }
-
-    private void OnDisplaysChanged(object? sender, EventArgs args) =>
-        DispatcherQueue.TryEnqueue(() => _ = RefreshAsync());
-
-    private async void RefreshClicked(object sender, RoutedEventArgs args) => await RefreshAsync();
-
-    private async Task RefreshAsync()
+    public void OpenWallpapers() { Navigate("Wallpapers"); ShowAndActivate(); }
+    private void OnDisplaysChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(() => _ = RefreshAsync());
+    private async void RefreshClicked(object sender, RoutedEventArgs args)
     {
-        if (_closed || _discovery is null) return;
-        if (_refreshing) { _pendingRefresh = true; return; }
-        _refreshing = true;
-        RefreshButton.IsEnabled = false;
-        LoadingRing.IsActive = true;
-        if (_topology.Displays.Count == 0) StatusText.Text = "Discovering active displays…";
+        if (_refreshState.IsRefreshing) return;
+        if (await RefreshAsync(manual: true))
+        { _manualRefresh.Completed(); UpdatedText.Text = _manualRefresh.Text; _relativeTimer.Start(); }
+    }
+    private async Task<bool> RefreshAsync(bool manual = false)
+    {
+        if (_closed || _discovery is null) return false;
+        if (!_refreshState.TryBegin()) { _pendingRefresh = true; return false; }
+        var animationsEnabled = manual && new UISettings().AnimationsEnabled;
+        var started = Stopwatch.GetTimestamp();
+        if (manual) BeginManualRefresh(animationsEnabled);
         try
         {
             do
             {
                 _pendingRefresh = false;
                 var snapshot = await _discovery.RefreshAsync(_lifetime.Token);
-                if (_closed) return;
+                if (_closed) return false;
                 _lastSnapshot = snapshot;
                 RenderPageWarnings(snapshot);
-                if (_topology.Update(snapshot))
+                if (_topology.Update(snapshot, _aliases) || !_hasPresentedSnapshot)
                 {
+                    _hasPresentedSnapshot = true;
                     RenderDisplays();
                     await ReloadProfilesAsync();
                 }
             } while (_pendingRefresh && !_closed);
+            return true;
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception)
-        {
-            if (_closed) return;
-            StatusText.Text = "Display discovery failed.";
-            ShowMessage("Unable to discover displays", exception.Message, InfoBarSeverity.Error);
-        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return false; }
+        catch (Exception exception) { if (!_closed) ShowMessage("Unable to discover displays", exception.Message, InfoBarSeverity.Error); return false; }
         finally
         {
-            _refreshing = false;
-            if (!_closed)
+            _refreshState.End();
+            if (manual && animationsEnabled)
             {
-                LoadingRing.IsActive = false;
-                RefreshButton.IsEnabled = true;
-                if (_pendingRefresh)
-                {
-                    _pendingRefresh = false;
-                    DispatcherQueue.TryEnqueue(() => _ = RefreshAsync());
-                }
+                var remaining = RefreshPresentation.RemainingToRotationBoundary(
+                    Stopwatch.GetElapsedTime(started));
+                if (remaining > TimeSpan.Zero) await Task.Delay(remaining);
             }
+            if (manual && !_closed) EndManualRefresh();
         }
     }
-
+    private void BeginManualRefresh(bool animationsEnabled)
+    {
+        RefreshButton.IsEnabled = false;
+        RefreshIcon.Opacity = animationsEnabled ? 1 : RefreshPresentation.ReducedMotionBusyOpacity;
+        if (!RefreshPresentation.UsesRotation(animationsEnabled)) return;
+        if (_refreshAnimation is null)
+        {
+            var animation = new DoubleAnimation { From = 0, To = 360,
+                Duration = RefreshPresentation.RotationDuration, RepeatBehavior = RepeatBehavior.Forever,
+                EnableDependentAnimation = true };
+            _refreshAnimation = new();
+            _refreshAnimation.Children.Add(animation);
+            Storyboard.SetTarget(animation, RefreshRotation);
+            Storyboard.SetTargetProperty(animation, "Angle");
+        }
+        _refreshAnimation.Begin();
+    }
+    private void EndManualRefresh()
+    {
+        _refreshAnimation?.Stop();
+        RefreshRotation.Angle = 0;
+        RefreshIcon.Opacity = 1;
+        RefreshButton.IsEnabled = true;
+    }
     private void RenderDisplays()
     {
-        var count = _topology.Displays.Count;
-        StatusText.Text = count == 0 ? "No active displays found."
-            : $"{count} active {(count == 1 ? "display" : "displays")}";
-        UpdatedText.Text = $"Updated {DateTime.Now:HH:mm:ss}";
-        EmptyTopologyText.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        TopologySurface.Show(_topology);
-        RenderSelectedDisplay();
-        RenderKnownDisplays();
-        RenderWallpapers();
+        StatusText.Text = DashboardPresentation.ActiveCount(_topology.Displays.Count);
+        TopologySurface.Show(_topology); DisplaysTopology.Show(_topology);
+        RenderSelectedDisplay(); RenderKnownDisplays(); RenderWallpapers();
     }
-
-    private static Brush ResourceBrush(string key) =>
-        (Brush)Microsoft.UI.Xaml.Application.Current.Resources[key];
-
+    private Brush ResourceBrush(string key) => Controls.ThemePalette.Brush(PrimaryNavigation, key);
+    private static TextBlock Text(string value, string style = "DisplayCoreBodyTextStyle") => new()
+    { Text = value, Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources[style], TextWrapping = TextWrapping.Wrap };
+    private static void Property(StackPanel parent, string label, string value)
+    {
+        var row = new Grid { ColumnSpacing = 14 };
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(1.6, GridUnitType.Star) });
+        row.Children.Add(Text(label, "DisplayCoreMetadataTextStyle"));
+        var detail = Text(value); Grid.SetColumn(detail, 1); row.Children.Add(detail); parent.Children.Add(row);
+    }
     private void RenderSelectedDisplay()
     {
         var details = _topology.SelectedDetails;
-        SelectedDisplayName.Text = details?.Name ?? "Select a display";
-        SelectedStatus.Text = details?.Status ?? "—";
-        SelectedResolution.Text = details?.Resolution ?? "—";
-        SelectedRefresh.Text = details?.RefreshRate ?? "—";
-        SelectedOrientation.Text = details?.Orientation ?? "—";
-        SelectedConnection.Text = details?.Connection ?? "—";
+        var display = _topology.SelectedDisplay;
+        SelectedDisplayName.Text = DetailDisplayName.Text = display is null ? "Select a display" : display.Name + (display.IsPrimary ? " · Primary" : "");
+        DashboardPropertiesLeft.Children.Clear(); DashboardPropertiesRight.Children.Clear(); DisplayDetails.Children.Clear();
+        if (display is null || details is null) return;
+        Property(DashboardPropertiesLeft, "Resolution", details.Resolution);
+        Property(DashboardPropertiesLeft, "Refresh rate", details.RefreshRate);
+        Property(DashboardPropertiesLeft, "Orientation", details.Orientation);
+        Property(DashboardPropertiesRight, "Connection", details.Connection);
+        Property(DashboardPropertiesRight, "Status", "● Active");
+        Property(DashboardPropertiesRight, "Wallpaper", display.CurrentWallpaperPath is { } path ? Path.GetFileName(path) : "Unavailable");
+        Property(DisplayDetails, "Detected device", display.DetectedName);
+        Property(DisplayDetails, "Resolution", details.Resolution); Property(DisplayDetails, "Refresh rate", details.RefreshRate);
+        Property(DisplayDetails, "Orientation", details.Orientation); Property(DisplayDetails, "Connection", details.Connection);
+        Property(DisplayDetails, "Status", display.IsPrimary ? "Active · Primary" : "Active");
+        Property(DisplayDetails, "DisplayCore ID", details.PersistentIdentity);
+        if (_editingAlias != display.Identity) { AliasEditor.Visibility = Visibility.Collapsed; _editingAlias = null; }
+        _ = RenderDisplayWallpaperAsync(display);
     }
-
-    private void RenderPageWarnings(DisplaySnapshot snapshot)
+    private async Task RenderDisplayWallpaperAsync(DisplayPresentation display)
     {
-        var warnings = PageWarningPresenter.Create(snapshot);
-        var displayWarnings = warnings.Displays.ToList();
-        if (_notificationWarning is not null) displayWarnings.Add(_notificationWarning);
-        SetWarning(DisplayWarningBar, "Some display information is unavailable", displayWarnings);
-        SetWarning(ProfileWarningBar, "Some profiles may be unavailable", warnings.Profiles);
-        SetWarning(WallpaperWarningBar, "Wallpaper information", warnings.Wallpapers);
+        var path = display.CurrentWallpaperPath;
+        var images = _wallpaperImages;
+        var available = display.CurrentWallpaperAvailable && images?.FileExists(path!) == true;
+        if (_renderedWallpaperIdentity == display.Identity
+            && string.Equals(_renderedWallpaperPath, path, StringComparison.OrdinalIgnoreCase)
+            && _renderedWallpaperAvailable == available) return;
+        _renderedWallpaperIdentity = display.Identity;
+        _renderedWallpaperPath = path;
+        _renderedWallpaperAvailable = available;
+        DisplayWallpaperName.Text = path is null ? "Unavailable" : Path.GetFileName(path);
+        DisplayWallpaperSize.Text = "";
+        if (!available || path is null)
+        {
+            DisplayWallpaperImage.Source = null;
+            return;
+        }
+        try
+        {
+            var metadata = await images!.InspectAsync(path, _lifetime.Token);
+            if (_closed || _topology.SelectedDisplay?.Identity != display.Identity || _topology.SelectedDisplay?.CurrentWallpaperPath != path) return;
+            DisplayWallpaperSize.Text = metadata.Width + " × " + metadata.Height;
+            DisplayWallpaperImage.Source = WallpaperImageSourceCache.Get(path, 180);
+        }
+        catch (Exception) { /* Read-only preview failure does not change wallpaper state. */ }
     }
-
-    private static void SetWarning(InfoBar bar, string title, IEnumerable<string> warnings)
-    {
-        var current = warnings.Where(warning => !string.IsNullOrWhiteSpace(warning))
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        bar.Title = current.Length == 0 ? string.Empty : title;
-        bar.Message = current.Length == 0 ? string.Empty : string.Join(Environment.NewLine, current);
-        bar.IsOpen = current.Length > 0;
-    }
-
     private void RenderKnownDisplays()
     {
         KnownDisplaysList.Children.Clear();
-        var unavailable = _topology.KnownDisplays.Where(display => !display.IsAvailable).ToArray();
-        DisconnectedDisplaysSection.Visibility = unavailable.Length == 0
-            ? Visibility.Collapsed
-            : Visibility.Visible;
-        if (unavailable.Length == 0)
-            return;
-
-        foreach (var display in unavailable)
-        {
-            var panel = new StackPanel { Spacing = 3 };
-            panel.Children.Add(new TextBlock
-            {
-                Text = display.Name,
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyStrongTextStyle"]
-            });
-            panel.Children.Add(new TextBlock
-            {
-                Text = $"Unavailable / disconnected · {display.Identity}",
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataTextStyle"],
-                TextWrapping = TextWrapping.Wrap
-            });
-            KnownDisplaysList.Children.Add(new Border
-            {
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSurfaceStyle"],
-                Padding = new Thickness(12, 10, 12, 10),
-                Child = panel
-            });
-        }
+        foreach (var display in _topology.KnownDisplays.Where(d => !d.IsAvailable)) KnownDisplaysList.Children.Add(Text(display.Name));
+        DisconnectedDisplaysSection.Visibility = KnownDisplaysList.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
-
-    private void RenderWallpapers()
+    private void TopologySelectionChanged(object sender, EventArgs args)
+    { TopologySurface.Show(_topology); DisplaysTopology.Show(_topology); RenderSelectedDisplay(); }
+    private void RenderPageWarnings(DisplaySnapshot snapshot)
     {
-        RenderWallpaperLibrary();
-        WallpaperStateList.Children.Clear();
-        foreach (var display in _topology.Displays)
-        {
-            var row = new Grid { ColumnSpacing = 16 };
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            var text = new StackPanel { Spacing = 4 };
-            text.Children.Add(new TextBlock
-            {
-                Text = display.Name,
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyStrongTextStyle"]
-            });
-            text.Children.Add(new TextBlock
-            {
-                Text = display.WallpaperFileName ?? "No confirmed image",
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyTextStyle"]
-            });
-            row.Children.Add(text);
-            var state = new Border
-            {
-                Background = ResourceBrush("DisplayCoreSurfaceSecondaryBrush"),
-                BorderBrush = ResourceBrush("DisplayCoreBorderBrush"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(8, 3, 8, 3),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
-                {
-                    Text = display.WallpaperState ?? "Unavailable",
-                    Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataTextStyle"]
-                }
-            };
-            Grid.SetColumn(state, 1);
-            row.Children.Add(state);
-            WallpaperStateList.Children.Add(new Border
-            {
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSurfaceStyle"],
-                Padding = new Thickness(12, 10, 12, 10),
-                Child = row
-            });
-        }
+        var warnings = PageWarningPresenter.Create(snapshot);
+        SetWarning(DisplayWarningBar, "Display information", warnings.Displays.Concat(_notificationWarning is null ? [] : new[] { _notificationWarning }));
+        SetWarning(ProfileWarningBar, "Profile information", warnings.Profiles);
+        SetWarning(WallpaperWarningBar, "Wallpaper information", warnings.Wallpapers);
     }
-
-    private async Task LoadWallpaperLibraryAsync()
-    {
-        if (_wallpaperLibrary is null || _closed) return;
-        try
-        {
-            await _wallpaperLibrary.LoadAsync(_lifetime.Token);
-            if (!_closed) RenderWallpapers();
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (WallpaperLibraryException exception)
-        {
-            if (!_closed) ShowMessage("Wallpaper library unavailable", exception.Message, InfoBarSeverity.Warning);
-        }
-    }
-
-    private void RenderWallpaperLibrary()
-    {
-        if (_wallpaperLibrary is null) return;
-        var filter = WallpaperOrientationSelector.SelectedIndex switch
-        {
-            1 => WallpaperOrientationFilter.Landscape,
-            2 => WallpaperOrientationFilter.Portrait,
-            3 => WallpaperOrientationFilter.Square,
-            _ => WallpaperOrientationFilter.All
-        };
-        var items = _wallpaperLibrary.Search(WallpaperSearch.Text, filter);
-        if (_selectedWallpaperId is { } selected && items.All(item => item.Item.Id != selected))
-            _selectedWallpaperId = null;
-        WallpaperGallery.Items.Clear();
-        foreach (var entry in items) WallpaperGallery.Items.Add(CreateWallpaperCard(entry));
-        WallpaperEmptyText.Text = _wallpaperLibrary.Items.Count == 0
-            ? "Import wallpaper files to build your local library."
-            : "No imported wallpapers match this search.";
-        WallpaperEmptyText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        RenderWallpaperTargets();
-        RenderSelectedWallpaper();
-    }
-
-    private Button CreateWallpaperCard(WallpaperLibraryEntry entry)
-    {
-        var selected = entry.Item.Id == _selectedWallpaperId;
-        var content = new Grid { RowSpacing = 7, Margin = new Thickness(2) };
-        content.RowDefinitions.Add(new() { Height = new GridLength(112) });
-        content.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        content.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        FrameworkElement preview;
-        if (entry.IsAvailable)
-        {
-            preview = new Image
-            {
-                Source = new BitmapImage(new Uri(entry.Item.Path)) { DecodePixelWidth = 180 },
-                Stretch = Stretch.UniformToFill
-            };
-        }
-        else
-        {
-            preview = new Grid
-            {
-                Background = ResourceBrush("DisplayCoreSurfaceSecondaryBrush"),
-                Children =
-                {
-                    new StackPanel
-                    {
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Spacing = 5,
-                        Children =
-                        {
-                            new FontIcon { Glyph = "\uE783", FontSize = 24 },
-                            new TextBlock { Text = "Unavailable", FontSize = 12 }
-                        }
-                    }
-                }
-            };
-        }
-        content.Children.Add(new Border { CornerRadius = new CornerRadius(6), Child = preview });
-        var name = new TextBlock
-        {
-            Text = entry.Item.FileName,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyStrongTextStyle"]
-        };
-        Grid.SetRow(name, 1);
-        content.Children.Add(name);
-        var details = new TextBlock
-        {
-            Text = $"{entry.Item.Width} × {entry.Item.Height} · {entry.Item.Orientation}",
-            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataTextStyle"]
-        };
-        Grid.SetRow(details, 2);
-        content.Children.Add(details);
-        var button = new Button
-        {
-            Tag = entry.Item.Id,
-            Width = 180,
-            Height = 180,
-            Margin = new Thickness(0, 0, 10, 10),
-            Padding = new Thickness(8),
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Stretch,
-            Background = ResourceBrush(selected ? "DisplayCoreAccentSoftBrush" : "DisplayCoreSurfaceBrush"),
-            BorderBrush = ResourceBrush(selected ? "DisplayCoreAccentBorderBrush" : "DisplayCoreBorderBrush"),
-            BorderThickness = new Thickness(selected ? 2 : 1),
-            Content = content
-        };
-        button.Click += WallpaperSelectedClicked;
-        AutomationProperties.SetName(button, $"{entry.Item.FileName}, {entry.Item.Width} by {entry.Item.Height}, "
-            + (entry.IsAvailable ? "available" : "unavailable") + (selected ? ", selected" : string.Empty));
-        return button;
-    }
-
-    private void RenderWallpaperTargets()
-    {
-        var known = _topology.KnownDisplays
-            .Select(display => (Identity: display.Identity, Name: display.Name,
-                IsAvailable: _topology.Displays.Any(current => current.Identity == display.Identity)))
-            .Concat(_topology.Displays.Where(display => display.Identity is not null
-                    && _topology.KnownDisplays.All(knownDisplay => knownDisplay.Identity != display.Identity))
-                .Select(display => (Identity: display.Identity!.Value, Name: display.Name, IsAvailable: true)))
-            .OrderBy(display => display.Name, StringComparer.OrdinalIgnoreCase).ToArray();
-        if (_selectedWallpaperTarget is not { } selected
-            || known.All(display => display.Identity != selected))
-            _selectedWallpaperTarget = _topology.Displays.FirstOrDefault(display => display.IsPrimary)?.Identity
-                ?? (known.FirstOrDefault(display => display.IsAvailable) is var first && first.Identity.Value != Guid.Empty
-                    ? first.Identity : null);
-        _updatingWallpaperUi = true;
-        WallpaperTargetDisplay.Items.Clear();
-        foreach (var display in known)
-        {
-            var item = new ComboBoxItem
-            {
-                Content = display.Name + (display.IsAvailable ? string.Empty : " — disconnected"),
-                Tag = display.Identity
-            };
-            WallpaperTargetDisplay.Items.Add(item);
-            if (display.Identity == _selectedWallpaperTarget) WallpaperTargetDisplay.SelectedItem = item;
-        }
-        _updatingWallpaperUi = false;
-    }
-
-    private void RenderSelectedWallpaper()
-    {
-        var entry = _selectedWallpaperId is { } id ? _wallpaperLibrary?.Find(id) : null;
-        SelectedWallpaperName.Text = entry?.FileName ?? "Select an image";
-        SelectedWallpaperDetails.Text = entry is null ? string.Empty
-            : $"{entry.Width} × {entry.Height} · {entry.Orientation}";
-        ApplyWallpaperButton.IsEnabled = !_applyingWallpaper && entry is not null
-            && _wallpaperLibrary?.Items.SingleOrDefault(item => item.Item.Id == entry.Id)?.IsAvailable == true
-            && _selectedWallpaperTarget is { } target && _lastSnapshot?.Displays.Any(display =>
-                display.Identity?.Id == target && WallpaperReconciliationService.IsEligible(display)) == true;
-    }
-
-    private void WallpaperSelectedClicked(object sender, RoutedEventArgs args)
-    {
-        if (sender is not Button { Tag: Guid id }) return;
-        _selectedWallpaperId = id;
-        RenderWallpapers();
-    }
-
-    private void WallpaperSearchChanged(object sender, TextChangedEventArgs args) => RenderWallpaperLibrary();
-    private void WallpaperOrientationChanged(object sender, SelectionChangedEventArgs args) => RenderWallpaperLibrary();
-
-    private void WallpaperTargetChanged(object sender, SelectionChangedEventArgs args)
-    {
-        if (_updatingWallpaperUi) return;
-        _selectedWallpaperTarget = WallpaperTargetDisplay.SelectedItem is ComboBoxItem { Tag: DisplayIdentity id }
-            ? id : null;
-        RenderSelectedWallpaper();
-    }
-
-    private async void ImportWallpaperFilesClicked(object sender, RoutedEventArgs args)
-    {
-        if (_wallpaperLibrary is null) return;
-        try
-        {
-            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
-            foreach (var extension in new[] { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff" })
-                picker.FileTypeFilter.Add(extension);
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-            var selected = await picker.PickMultipleFilesAsync();
-            if (selected.Count > 0) await ImportWallpapersAsync(selected.Select(file => file.Path));
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception)
-        { if (!_closed) ShowMessage("Unable to import wallpapers", exception.Message, InfoBarSeverity.Error); }
-    }
-
-    private async void ImportWallpaperFolderClicked(object sender, RoutedEventArgs args)
-    {
-        if (_wallpaperLibrary is null) return;
-        try
-        {
-            var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
-            picker.FileTypeFilter.Add("*");
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-            var selected = await picker.PickSingleFolderAsync();
-            if (selected is null) return;
-            var result = await _wallpaperLibrary.ImportFolderAsync(selected.Path, _lifetime.Token);
-            ShowWallpaperImportResult(result);
-            RenderWallpapers();
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (WallpaperLibraryException exception)
-        { if (!_closed) ShowMessage("Unable to import folder", exception.Message, InfoBarSeverity.Error); }
-        catch (Exception exception)
-        { if (!_closed) ShowMessage("Unable to import folder", exception.Message, InfoBarSeverity.Error); }
-    }
-
-    private async Task ImportWallpapersAsync(IEnumerable<string> paths)
-    {
-        if (_wallpaperLibrary is null) return;
-        try
-        {
-            var result = await _wallpaperLibrary.ImportFilesAsync(paths, _lifetime.Token);
-            ShowWallpaperImportResult(result);
-            RenderWallpapers();
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (WallpaperLibraryException exception)
-        { if (!_closed) ShowMessage("Unable to import wallpapers", exception.Message, InfoBarSeverity.Error); }
-    }
-
-    private void ShowWallpaperImportResult(WallpaperImportResult result)
-    {
-        if (_closed) return;
-        var skipped = result.AlreadyImported + result.Unsupported + result.Failed.Count;
-        var message = skipped == 0 ? string.Empty
-            : $"Skipped {skipped}: {result.AlreadyImported} already imported, {result.Unsupported} unsupported, "
-              + $"{result.Failed.Count} unreadable.";
-        ShowMessage(result.Added == 1 ? "1 wallpaper imported" : $"{result.Added} wallpapers imported",
-            message, result.Added > 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
-    }
-
-    private async void ApplyWallpaperClicked(object sender, RoutedEventArgs args)
-    {
-        if (_wallpaperApply is null || _wallpaperLibrary is null || _lastSnapshot is null
-            || _selectedWallpaperId is not { } imageId || _selectedWallpaperTarget is not { } target) return;
-        var image = _wallpaperLibrary.Find(imageId);
-        if (image is null) return;
-        _applyingWallpaper = true;
-        RenderSelectedWallpaper();
-        try
-        {
-            var result = await _wallpaperApply.ApplyAsync(target, image, _lastSnapshot, _lifetime.Token);
-            if (_closed) return;
-            ShowMessage(result.Succeeded ? "Wallpaper applied" : "Unable to apply wallpaper", result.Message,
-                result.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error);
-            if (result.Succeeded) await RefreshAsync();
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception)
-        { if (!_closed) ShowMessage("Unable to apply wallpaper", exception.Message, InfoBarSeverity.Error); }
-        finally
-        {
-            _applyingWallpaper = false;
-            if (!_closed) RenderSelectedWallpaper();
-        }
-    }
-
-    private void TopologySelectionChanged(object sender, EventArgs args) => RenderSelectedDisplay();
-
-    private async void MoreDetailsClicked(object sender, RoutedEventArgs args)
-    {
-        var details = _topology.SelectedDetails;
-        if (details is null || _detailsDialogOpen) return;
-        _detailsDialogOpen = true;
-        try
-        {
-            var content = new StackPanel { Spacing = 10, MinWidth = 360 };
-            AddDetail(content, "Status", details.Status);
-            AddDetail(content, "Resolution", details.Resolution);
-            AddDetail(content, "Refresh rate", details.RefreshRate);
-            AddDetail(content, "Orientation", details.Orientation);
-            AddDetail(content, "Desktop position", details.Position);
-            AddDetail(content, "Connection", details.Connection);
-            AddDetail(content, "DisplayCore ID", details.PersistentIdentity, selectable: true);
-            AddDetail(content, "Wallpaper", details.Wallpaper);
-            var dialog = new ContentDialog
-            {
-                XamlRoot = ((FrameworkElement)Content).XamlRoot,
-                Title = details.Name,
-                Content = content,
-                CloseButtonText = "Close",
-                DefaultButton = ContentDialogButton.Close,
-                RequestedTheme = PrimaryNavigation.ActualTheme
-            };
-            await dialog.ShowAsync();
-        }
-        finally { _detailsDialogOpen = false; }
-    }
-
-    private static void AddDetail(StackPanel parent, string label, string value, bool selectable = false)
-    {
-        var group = new StackPanel { Spacing = 2 };
-        group.Children.Add(new TextBlock
-        {
-            Text = label,
-            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataLabelStyle"]
-        });
-        group.Children.Add(new TextBlock
-        {
-            Text = value,
-            TextWrapping = TextWrapping.Wrap,
-            IsTextSelectionEnabled = selectable
-        });
-        parent.Children.Add(new Border
-        {
-            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreInfoSurfaceStyle"],
-            Child = group
-        });
-    }
-
-    private async void SaveProfileClicked(object sender, RoutedEventArgs args)
-    {
-        if (_profiles is null) return;
-        try
-        {
-            var profile = await _profiles.CaptureAsync(ProfileName.Text, _lifetime.Token);
-            ProfileName.Text = string.Empty;
-            await ReloadProfilesAsync();
-            ProfilesChanged?.Invoke(this, EventArgs.Empty);
-            ShowMessage("Profile saved", $"{profile.Name} now represents the current display topology.", InfoBarSeverity.Success);
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (DisplayProfileException exception)
-        {
-            if (!_closed) ShowMessage("Unable to save profile", exception.Message, InfoBarSeverity.Error);
-        }
-    }
-
+    private static void SetWarning(InfoBar bar, string title, IEnumerable<string> warnings)
+    { var messages = warnings.Distinct().ToArray(); bar.Title = title; bar.Message = string.Join(Environment.NewLine, messages); bar.IsOpen = messages.Length > 0; }
     private async Task ReloadProfilesAsync()
     {
         if (_profilePresentation is null || _closed) return;
         try
         {
-            await _profilePresentation.LoadAsync(_topology.KnownDisplays, _topology.DiscoveredDisplays, _lifetime.Token);
-            if (!_closed) RenderProfiles();
+            var changed = await _profilePresentation.LoadAsync(_topology.KnownDisplays,
+                _topology.DiscoveredDisplays, _lifetime.Token);
+            if (!_closed)
+            {
+                _commands!.ObservedProfileId = _profilePresentation.Profiles.FirstOrDefault(p => p.MatchesCurrent)?.Preview.Profile.Id;
+                if (changed) { RenderProfiles(); RenderHotkeys(); }
+            }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (DisplayProfileException exception)
-        {
-            if (!_closed) ShowMessage("Profiles unavailable", exception.Message, InfoBarSeverity.Warning);
-        }
+        catch (Exception ex) { if (!_closed) ShowMessage("Profiles unavailable", ex.Message, InfoBarSeverity.Warning); }
     }
-
-    private void RenderProfiles()
-    {
-        if (_profilePresentation is null) return;
-        ProfileList.Children.Clear();
-        foreach (var item in _profilePresentation.Profiles)
-        {
-            var selected = item.Preview.Profile.Id == _profilePresentation.SelectedProfileId;
-            var row = new Grid { ColumnSpacing = 8 };
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            var select = new Button
-            {
-                Tag = item.Preview.Profile.Id,
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreQuietButtonStyle"],
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Stretch
-            };
-            var summary = new StackPanel { Spacing = 5 };
-            summary.Children.Add(new TextBlock
-            {
-                Text = item.Preview.Profile.Name,
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyStrongTextStyle"]
-            });
-            var metadata = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-            metadata.Children.Add(new TextBlock
-            {
-                Text = $"{item.Preview.EnabledCount} enabled display{(item.Preview.EnabledCount == 1 ? "" : "s")}",
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataTextStyle"],
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            var state = item.MatchesCurrent ? "Current · verified" : item.IsLastApplied ? "Last applied" : null;
-            if (state is not null) metadata.Children.Add(CreateProfileStatusBadge(state, item.MatchesCurrent));
-            summary.Children.Add(metadata);
-            select.Content = summary;
-            select.Click += ProfileSelectedClicked;
-            AutomationProperties.SetName(select, $"{item.Preview.Profile.Name}, {item.Preview.EnabledCount} enabled displays"
-                + (state is null ? string.Empty : $", {state}") + (selected ? ", selected" : string.Empty));
-            var apply = new Button
-            {
-                Content = "Apply", Tag = item.Preview.Profile.Id, VerticalAlignment = VerticalAlignment.Center,
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["AccentButtonStyle"]
-            };
-            apply.Click += ApplyProfileClicked;
-            var delete = new Button
-            {
-                Content = "Delete", Tag = item.Preview.Profile.Id, VerticalAlignment = VerticalAlignment.Center,
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreDangerButtonStyle"]
-            };
-            delete.Click += DeleteProfileClicked;
-            Grid.SetColumn(apply, 1);
-            Grid.SetColumn(delete, 2);
-            row.Children.Add(select);
-            row.Children.Add(apply);
-            row.Children.Add(delete);
-            ProfileList.Children.Add(new Border
-            {
-                Background = ResourceBrush(selected ? "DisplayCoreAccentSoftBrush" : "DisplayCoreSurfaceBrush"),
-                BorderBrush = ResourceBrush(selected ? "DisplayCoreAccentBorderBrush" : "DisplayCoreBorderBrush"),
-                BorderThickness = new Thickness(selected ? 2 : 1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(selected ? 9 : 10, 7, 10, 7),
-                Child = row
-            });
-        }
-        RenderProfilePreview();
-    }
-
-    private static Border CreateProfileStatusBadge(string text, bool current) => new()
-    {
-        Background = ResourceBrush(current ? "DisplayCoreAccentSoftBrush" : "DisplayCoreSurfaceSecondaryBrush"),
-        BorderBrush = ResourceBrush(current ? "DisplayCoreAccentBorderBrush" : "DisplayCoreBorderBrush"),
-        BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(8),
-        Padding = new Thickness(6, 1, 6, 1),
-        Child = new TextBlock
-        {
-            Text = text,
-            FontSize = 11,
-            Foreground = ResourceBrush(current ? "DisplayCoreAccentBrush" : "DisplayCoreTextSecondaryBrush")
-        }
-    };
-
-    private void ProfileSelectedClicked(object sender, RoutedEventArgs args)
-    {
-        if (_profilePresentation is null || sender is not Button { Tag: Guid id }) return;
-        _profilePresentation.Select(id);
-        RenderProfiles();
-    }
-
     private async void ApplyProfileClicked(object sender, RoutedEventArgs args)
     {
         if (_profilePresentation is null || sender is not Button { Tag: Guid id }) return;
-        var profile = _profilePresentation.Profiles.SingleOrDefault(item => item.Preview.Profile.Id == id);
-        if (profile is null) return;
+        var profile = _profilePresentation.Profiles.SingleOrDefault(p => p.Preview.Profile.Id == id); if (profile is null) return;
         try
         {
-            SetProfileButtonsEnabled(false);
             var outcome = await _profilePresentation.ApplyAsync(id, _lifetime.Token);
             if (_closed) return;
-            if (!outcome.Accepted && outcome.Feedback is { } busy)
-                ShowMessage(busy.Title, busy.Message, InfoBarSeverity.Informational);
-            else if (outcome.Result?.Succeeded == true)
-                ShowMessage($"Profile applied: {profile.Preview.Profile.Name}", string.Empty, InfoBarSeverity.Success);
-            else if (outcome.Feedback is { } feedback)
-                ShowMessage(feedback.Title, feedback.Message, feedback.Severity switch
-                {
-                    Application.Tray.UserNotificationSeverity.Information => InfoBarSeverity.Informational,
-                    Application.Tray.UserNotificationSeverity.Warning => InfoBarSeverity.Warning,
-                    _ => InfoBarSeverity.Error
-                });
+            if (outcome.Result?.Succeeded == true) ShowMessage("Profile applied: " + profile.Preview.Profile.Name, "", InfoBarSeverity.Success);
+            else if (outcome.Feedback is { } feedback) ShowMessage(feedback.Title, feedback.Message, InfoBarSeverity.Warning);
             await RefreshAsync();
-            await ReloadProfilesAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception)
-        {
-            if (!_closed) ShowMessage("Unable to apply profile", exception.Message, InfoBarSeverity.Error);
-        }
-        finally { if (!_closed) SetProfileButtonsEnabled(true); }
+        catch (Exception ex) { if (!_closed) ShowMessage("Unable to apply profile", ex.Message, InfoBarSeverity.Error); }
     }
-
-    private void SetProfileButtonsEnabled(bool enabled)
-    {
-        foreach (var button in ProfileList.Children.OfType<Border>()
-                     .Select(surface => surface.Child).OfType<Grid>()
-                     .SelectMany(row => row.Children.OfType<Button>()))
-            button.IsEnabled = enabled;
-    }
-
     private async void DeleteProfileClicked(object sender, RoutedEventArgs args)
     {
-        if (_profiles is null || sender is not Button { Tag: Guid id }) return;
+        if (_profiles is null || sender is not FrameworkElement { Tag: Guid id }) return;
+        var name = _profilePresentation?.Profiles.FirstOrDefault(p => p.Preview.Profile.Id == id)?.Preview.Profile.Name;
+        ProfileDeletionImpact impact;
+        try { impact = await _profiles.GetDeleteImpactAsync(id, _lifetime.Token); }
+        catch (Exception ex) { ShowMessage("Unable to delete profile", ex.Message, InfoBarSeverity.Error); return; }
+        var dependency = impact.DependentHotkeyCount == 0
+            ? "This profile will be removed."
+            : $"{impact.DependentHotkeyCount} hotkey{(impact.DependentHotkeyCount == 1 ? " uses" : "s use")} this profile and will also be removed.";
+        if (!await ConfirmAsync($"Delete “{name ?? "profile"}”?", dependency, "Delete")) return;
+        try { await _profiles.DeleteAsync(id, _lifetime.Token); ProfilesChanged?.Invoke(this, EventArgs.Empty); await ReloadProfilesAsync(); }
+        catch (Exception ex) { if (!_closed) ShowMessage("Unable to delete profile", ex.Message, InfoBarSeverity.Error); }
+    }
+    private async void RenameProfileClicked(object sender, RoutedEventArgs args)
+    {
+        if (_profiles is null || sender is not FrameworkElement { Tag: Guid id }) return;
+        var profile = _profilePresentation?.Profiles.FirstOrDefault(item => item.Preview.Profile.Id == id)?.Preview.Profile;
+        if (profile is null) return;
+        var name = new TextBox { Text = profile.Name, Header = "Profile name", MaxLength = 100 };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = ShellContent.XamlRoot, RequestedTheme = PrimaryNavigation.ActualTheme,
+            Title = "Rename profile", Content = name, PrimaryButtonText = "Rename", CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         try
         {
-            await _profiles.DeleteAsync(id, _lifetime.Token);
-            await ReloadProfilesAsync();
+            await _profiles.RenameAsync(id, name.Text, _lifetime.Token);
             ProfilesChanged?.Invoke(this, EventArgs.Empty);
+            await ReloadProfilesAsync();
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (DisplayProfileException exception)
-        {
-            if (!_closed) ShowMessage("Unable to delete profile", exception.Message, InfoBarSeverity.Error);
-        }
+        catch (Exception ex) { if (!_closed) ShowMessage("Unable to rename profile", ex.Message, InfoBarSeverity.Error); }
     }
-
-    private void RenderProfilePreview()
+    private async Task<bool> ConfirmAsync(string title, string content, string action)
     {
-        ProfilePreviewSurface.Show(null);
-        var item = _profilePresentation?.Profiles.SingleOrDefault(profile =>
-            profile.Preview.Profile.Id == _profilePresentation.SelectedProfileId);
-        if (item is null)
-        {
-            ProfilePreviewTitle.Text = "Select a profile";
-            ProfilePreviewSummary.Text = string.Empty;
-            ProfileDisabledDisplays.Text = string.Empty;
-            return;
-        }
-        var preview = item.Preview;
-        ProfilePreviewTitle.Text = preview.Profile.Name;
-        ProfilePreviewSummary.Text = $"{preview.EnabledCount} enabled display{(preview.EnabledCount == 1 ? "" : "s")}" +
-            (preview.PrimaryName is null ? string.Empty : $" · Primary: {preview.PrimaryName}");
-        var disabled = preview.Displays.Where(display => !display.Enabled).Select(display => display.Name).ToArray();
-        ProfileDisabledDisplays.Text = disabled.Length == 0 ? "No disabled displays."
-            : "Disabled: " + string.Join(", ", disabled);
-        ProfilePreviewSurface.Show(preview);
+        var dialog = new ContentDialog { XamlRoot = ShellContent.XamlRoot, RequestedTheme = PrimaryNavigation.ActualTheme, Title = title,
+            Content = content, PrimaryButtonText = action, CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
-
+    private void ManageProfilesClicked(object sender, RoutedEventArgs args) => Navigate("Profiles");
+    private async void ChangeWallpaperClicked(object sender, RoutedEventArgs args)
+    { _selectedWallpaperTarget = _topology.SelectedIdentity; Navigate("Wallpapers"); await SetWallpaperPanelAsync(true); }
+    private async void WindowsSettingsClicked(object sender, RoutedEventArgs args) => await ShellActionAsync(WindowsShell.OpenDisplaySettingsAsync);
+    private async void OpenLogsClicked(object sender, RoutedEventArgs args) => await ShellActionAsync(WindowsShell.OpenLogsAsync);
+    private async Task ShellActionAsync(Func<Task> action)
+    { try { await action(); } catch (Exception ex) { ShowMessage("Unable to open location", ex.Message, InfoBarSeverity.Warning); } }
+    private void SyncStartup()
+    { if (_backgroundSettings is null) return; _updatingStartup = true; StartupToggle.IsOn = _backgroundSettings.StartupEnabled; _updatingStartup = false; }
     private async void StartupToggleChanged(object sender, RoutedEventArgs args)
     {
-        if (_updatingStartup || _backgroundSettings is null) return;
-        StartupToggle.IsEnabled = false;
+        if (_updatingStartup || _backgroundSettings is null) return; StartupToggle.IsEnabled = false;
         try
         {
             var result = await _backgroundSettings.SetStartupEnabledAsync(StartupToggle.IsOn, _lifetime.Token);
-            _updatingStartup = true;
-            StartupToggle.IsOn = result.Enabled;
-            _updatingStartup = false;
-            if (!result.Succeeded)
-                ShowMessage("Unable to change startup setting", result.Error ?? "The startup setting was not changed.",
-                    InfoBarSeverity.Error);
+            SyncStartup(); if (!result.Succeeded) ShowMessage("Unable to change startup setting", result.Error ?? "", InfoBarSeverity.Error);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         finally { if (!_closed) StartupToggle.IsEnabled = true; }
     }
-
-    private async void AppearanceSelectionChanged(object sender, SelectionChangedEventArgs args)
+    private void SettingsCategoryChanged(object sender, SelectionChangedEventArgs args)
     {
-        if (_updatingAppearance || _appearanceSettings is null) return;
-        var requested = AppearancePresentation.FromIndex(AppearanceSelector.SelectedIndex);
-        await ApplyAppearanceWithTransitionAsync(requested);
-        try { await _appearanceSettings.SetAsync(requested, _lifetime.Token); }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (AppearanceSettingsException exception)
-        {
-            _updatingAppearance = true;
-            AppearanceSelector.SelectedIndex = AppearancePresentation.ToIndex(_appearanceSettings.Current);
-            _updatingAppearance = false;
-            await ApplyAppearanceWithTransitionAsync(_appearanceSettings.Current);
-            ShowMessage("Unable to save appearance", exception.Message, InfoBarSeverity.Error);
-        }
+        if (!_ready) return;
+        var panels = new[] { GeneralSettings, StartupSettings, AppearanceSettingsPanel, DiagnosticsSettings, AboutSettings };
+        for (var i = 0; i < panels.Length; i++) panels[i].Visibility = i == SettingsCategory.SelectedIndex ? Visibility.Visible : Visibility.Collapsed;
     }
-
-    private async Task ApplyAppearanceWithTransitionAsync(AppearancePreference preference)
+    private async void GlobalAppearanceChanged(object sender, RoutedEventArgs args)
     {
-        if (_closed || !new UISettings().AnimationsEnabled)
-        {
-            ApplyAppearance(preference);
-            return;
-        }
-
-        await AnimateShellOpacityAsync(0.88, 60);
-        ApplyAppearance(preference);
-        await AnimateShellOpacityAsync(1, 120);
+        var dark = sender is FrameworkElement { Tag: "Dark" };
+        MoveSegmentIndicator(GlobalAppearanceIndicatorTransform,
+            dark ? 58 : 0,
+            ref _globalAppearanceAnimation);
+        if (_ready && !_updatingAppearance)
+            await SetAppearancePreferenceAsync(dark ? AppearancePreference.Dark : AppearancePreference.Light);
     }
-
-    private Task AnimateShellOpacityAsync(double opacity, int milliseconds)
+    private async void AppearanceSelectionChanged(object sender, RoutedEventArgs args)
     {
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var animation = new DoubleAnimation
-        {
-            To = opacity,
-            Duration = new Duration(TimeSpan.FromMilliseconds(milliseconds)),
-            EnableDependentAnimation = true
-        };
-        var storyboard = new Storyboard();
-        storyboard.Children.Add(animation);
-        Storyboard.SetTarget(animation, PrimaryNavigation);
-        Storyboard.SetTargetProperty(animation, "Opacity");
-        storyboard.Completed += (_, _) => completion.TrySetResult();
-        storyboard.Begin();
-        return completion.Task;
+        var index = sender is FrameworkElement { Tag: string value } && int.TryParse(value, out var parsed)
+            ? parsed : 0;
+        MoveSegmentIndicator(AppearanceIndicatorTransform,
+            index * 116,
+            ref _settingsAppearanceAnimation);
+        if (_ready && !_updatingAppearance) await SetAppearanceAsync(index);
     }
-
-    private void ApplyAppearance(AppearancePreference preference)
+    private async Task SetAppearanceAsync(int index)
+        => await SetAppearancePreferenceAsync(AppearancePresentation.FromIndex(index));
+    private async Task SetAppearancePreferenceAsync(AppearancePreference preference)
     {
-        PrimaryNavigation.RequestedTheme = preference switch
-        {
-            AppearancePreference.Light => ElementTheme.Light,
-            AppearancePreference.Dark => ElementTheme.Dark,
-            _ => ElementTheme.Default
-        };
-        UpdateTitleBar();
+        if (_appearanceSettings is null) return;
+        await _themeGate.WaitAsync();
+        try { await _appearanceSettings.SetAsync(preference, _lifetime.Token); SyncAppearance(_appearanceSettings.Current); }
+        catch (Exception ex) { if (!_closed) { SyncAppearance(_appearanceSettings.Current); ShowMessage("Unable to save appearance", ex.Message, InfoBarSeverity.Error); } }
+        finally { _themeGate.Release(); }
     }
-
+    private void SyncAppearance(AppearancePreference preference)
+    {
+        _updatingAppearance = true;
+        var index = AppearancePresentation.ToIndex(preference);
+        SystemTheme.IsChecked = index == 0;
+        LightTheme.IsChecked = index == 1;
+        DarkTheme.IsChecked = index == 2;
+        PrimaryNavigation.RequestedTheme = preference switch { AppearancePreference.Light => ElementTheme.Light, AppearancePreference.Dark => ElementTheme.Dark, _ => ElementTheme.Default };
+        var globalIndex = preference == AppearancePreference.Light ? 0
+            : preference == AppearancePreference.Dark ? 1
+            : PrimaryNavigation.ActualTheme == ElementTheme.Light ? 0 : 1;
+        GlobalLightTheme.IsChecked = globalIndex == 0;
+        GlobalDarkTheme.IsChecked = globalIndex == 1;
+        MoveSegmentIndicator(AppearanceIndicatorTransform,
+            index * 116,
+            ref _settingsAppearanceAnimation);
+        MoveSegmentIndicator(GlobalAppearanceIndicatorTransform,
+            globalIndex * 58,
+            ref _globalAppearanceAnimation);
+        _updatingAppearance = false; UpdateTitleBar();
+    }
     private void OnActualThemeChanged(FrameworkElement sender, object args)
     {
-        UpdateTitleBar();
-        TopologySurface.RefreshTheme();
-        ProfilePreviewSurface.RefreshTheme();
-        if (_profilePresentation is not null) RenderProfiles();
-        if (_topology.Displays.Count > 0)
+        if (!_ready) return;
+        if (_appearanceSettings?.Current == AppearancePreference.System)
         {
-            RenderKnownDisplays();
-            RenderWallpapers();
+            _updatingAppearance = true;
+            var globalIndex = PrimaryNavigation.ActualTheme == ElementTheme.Light ? 0 : 1;
+            GlobalLightTheme.IsChecked = globalIndex == 0;
+            GlobalDarkTheme.IsChecked = globalIndex == 1;
+            MoveSegmentIndicator(GlobalAppearanceIndicatorTransform,
+                globalIndex * 58,
+                ref _globalAppearanceAnimation);
+            _updatingAppearance = false;
         }
+        UpdateTitleBar(); RenderDisplays(); RenderProfiles(); RenderHotkeys();
     }
-
+    private static void MoveSegmentIndicator(TranslateTransform transform, double destination,
+        ref Storyboard? storyboard)
+    {
+        storyboard?.Stop();
+        if (!new UISettings().AnimationsEnabled)
+        {
+            transform.X = destination;
+            return;
+        }
+        if (Math.Abs(transform.X - destination) < .1) return;
+        var origin = transform.X;
+        transform.X = destination;
+        var animation = new DoubleAnimation
+        {
+            From = origin,
+            To = destination,
+            Duration = TimeSpan.FromMilliseconds(210),
+            EnableDependentAnimation = true,
+            FillBehavior = FillBehavior.Stop,
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        storyboard = new Storyboard();
+        storyboard.Children.Add(animation);
+        Storyboard.SetTarget(animation, transform);
+        Storyboard.SetTargetProperty(animation, "X");
+        storyboard.Begin();
+    }
     private void UpdateTitleBar()
     {
         if (!AppWindowTitleBar.IsCustomizationSupported()) return;
-        var dark = PrimaryNavigation.ActualTheme == ElementTheme.Dark;
-        var background = dark ? Color.FromArgb(255, 30, 29, 35) : Color.FromArgb(255, 246, 244, 240);
-        var foreground = dark ? Color.FromArgb(255, 242, 240, 246) : Color.FromArgb(255, 37, 35, 40);
-        var hover = dark ? Color.FromArgb(255, 52, 49, 61) : Color.FromArgb(255, 230, 226, 235);
-        AppWindow.TitleBar.BackgroundColor = background;
-        AppWindow.TitleBar.ForegroundColor = foreground;
-        AppWindow.TitleBar.InactiveBackgroundColor = background;
-        AppWindow.TitleBar.InactiveForegroundColor = dark
-            ? Color.FromArgb(255, 174, 170, 182)
-            : Color.FromArgb(255, 105, 100, 111);
-        AppWindow.TitleBar.ButtonBackgroundColor = background;
-        AppWindow.TitleBar.ButtonForegroundColor = foreground;
-        AppWindow.TitleBar.ButtonHoverBackgroundColor = hover;
-        AppWindow.TitleBar.ButtonHoverForegroundColor = foreground;
+        var background = (ResourceBrush("DisplayCoreNavigationBackgroundBrush") as SolidColorBrush)?.Color;
+        var foreground = (ResourceBrush("DisplayCoreTextPrimaryBrush") as SolidColorBrush)?.Color;
+        AppWindow.TitleBar.BackgroundColor = AppWindow.TitleBar.ButtonBackgroundColor = AppWindow.TitleBar.InactiveBackgroundColor = background;
+        AppWindow.TitleBar.ForegroundColor = AppWindow.TitleBar.ButtonForegroundColor = foreground;
     }
-
     private void ShowMessage(string title, string message, InfoBarSeverity severity)
     {
+        if (severity is InfoBarSeverity.Success or InfoBarSeverity.Informational)
+        {
+            _ = ShowTransientToastAsync(TransientToastPresentation.Message(title, message));
+            return;
+        }
+
+        _toastVersion++;
+        ToastHost.Visibility = Visibility.Collapsed;
         MessageBar.Title = title;
         MessageBar.Message = message;
         MessageBar.Severity = severity;
         MessageBar.IsOpen = true;
     }
 
+    private async Task ShowTransientToastAsync(string message)
+    {
+        var version = ++_toastVersion;
+        ToastText.Text = message;
+        AutomationProperties.SetName(ToastHost, message);
+        ToastHost.Visibility = Visibility.Visible;
+        var animationsEnabled = new UISettings().AnimationsEnabled;
+        ToastHost.Opacity = animationsEnabled ? 0 : 1;
+        ToastTransform.Y = animationsEnabled ? 8 : 0;
+        try
+        {
+            if (animationsEnabled && !await AnimateToastAsync(version, 0, 1, 8, 0,
+                    TransientToastPresentation.FadeInDuration)) return;
+            await Task.Delay(animationsEnabled
+                ? TransientToastPresentation.HoldDuration
+                : TransientToastPresentation.TotalDuration, _lifetime.Token);
+            if (_closed || version != _toastVersion) return;
+            if (animationsEnabled && !await AnimateToastAsync(version, 1, 0, 0, 0,
+                    TransientToastPresentation.FadeOutDuration)) return;
+            if (version == _toastVersion) ToastHost.Visibility = Visibility.Collapsed;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+    }
+
+    private async Task<bool> AnimateToastAsync(int version, double fromOpacity, double toOpacity,
+        double fromY, double toY, TimeSpan duration)
+    {
+        var timer = Stopwatch.StartNew();
+        while (!_closed && version == _toastVersion)
+        {
+            var progress = Math.Min(1, timer.Elapsed.TotalMilliseconds / duration.TotalMilliseconds);
+            var eased = 1 - Math.Pow(1 - progress, 3);
+            ToastHost.Opacity = fromOpacity + (toOpacity - fromOpacity) * eased;
+            ToastTransform.Y = fromY + (toY - fromY) * eased;
+            if (progress >= 1) return true;
+            await Task.Delay(16, _lifetime.Token);
+        }
+        return false;
+    }
     private void OnClosed(object sender, WindowEventArgs args)
     {
-        _closed = true;
-        _lifetime.Cancel();
-        if (_discovery is not null)
-        {
-            _discovery.DisplaysChanged -= OnDisplaysChanged;
-            _discovery.Dispose();
-        }
-        _lifetime.Dispose();
+        _closed = true; _toastVersion++; _relativeTimer.Stop(); _lifetime.Cancel();
+        DetachWheelRouting();
+        _windowSizeGuard.Dispose();
+        if (_discovery is not null) { _discovery.DisplaysChanged -= OnDisplaysChanged; _discovery.Dispose(); }
         ReallyClosed?.Invoke(this, EventArgs.Empty);
     }
-
-    private void OnClosing(Microsoft.UI.Windowing.AppWindow sender,
-        Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
-    {
-        if (!_allowClose && _closeRequested?.Invoke() == true) args.Cancel = true;
-    }
-
-    public void ShowAndActivate()
-    {
-        if (_closed) return;
-        AppWindow.Show();
-        Activate();
-    }
-
-    public void Hide()
-    {
-        if (!_closed) AppWindow.Hide();
-    }
-
-    public void CloseForExit()
-    {
-        if (_closed) return;
-        _allowClose = true;
-        Close();
-    }
+    private void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    { if (!_allowClose && _closeRequested?.Invoke() == true) args.Cancel = true; }
+    public void ShowAndActivate() { if (!_closed) { AppWindow.Show(); Activate(); } }
+    public void Hide() { if (!_closed) AppWindow.Hide(); }
+    public void CloseForExit() { if (!_closed) { _allowClose = true; Close(); } }
 }

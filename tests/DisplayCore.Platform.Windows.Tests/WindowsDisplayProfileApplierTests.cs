@@ -100,6 +100,43 @@ public sealed class WindowsDisplayProfileApplierTests
     }
 
     [TestMethod]
+    public async Task Translation_and_excluded_middle_gap_do_not_trigger_false_rollback()
+    {
+        var identities = new[] { DisplayIdentity.Create(), DisplayIdentity.Create(), DisplayIdentity.Create() };
+        var evidence = identities.Select((_, index) => new DisplayIdentityEvidence
+            { Manufacturer = "MFG", Product = "MODEL", SerialNumber = "SUBSET-" + index }).ToArray();
+        var first = Endpoint(evidence[0], target: 1, adapter: 7, active: true);
+        var third = Endpoint(evidence[2], target: 3, adapter: 9, active: false);
+        var now = DateTimeOffset.UtcNow;
+        var profile = new DisplayProfile(Guid.NewGuid(), "Laptop and vertical", [
+            new(identities[0], true, true, new(0, 0), new(1080, 1920), new(60000, 1000), DisplayOrientation.PortraitFlipped),
+            new(identities[1], false, false, new(1920, 0), new(1080, 1920), new(60000, 1000), DisplayOrientation.PortraitFlipped),
+            new(identities[2], true, false, new(3840, 0), new(1080, 1920), new(60000, 1000), DisplayOrientation.PortraitFlipped)
+        ], now, now);
+        var known = identities.Select((id, index) => new KnownDisplay(id, "Display " + index, evidence[index],
+            IdentityConfidence.Exact, now, now, null)).ToArray();
+        var before = new DisplayEntry(first.Observation.Display, []) { IdentityEvidence = evidence[0] };
+        var afterFirst = before with { Display = before.Display with { Position = new(-1080, 0) } };
+        var afterThird = new DisplayEntry(third.Observation.Display with
+        {
+            IsActive = true,
+            IsPrimary = false,
+            Position = new(840, 0)
+        }, []) { IdentityEvidence = evidence[2] };
+        var api = new Api([first, third]);
+
+        var result = await new WindowsDisplayProfileApplier(api,
+                new Verification([before], [afterFirst, afterThird]), TimeProvider.System)
+            .ApplyAsync(profile, known, Context, default);
+
+        Assert.AreEqual(ProfileApplyStatus.Applied, result.Status);
+        Assert.IsTrue(result.Succeeded);
+        Assert.IsFalse(result.RollbackAttempted);
+        Assert.AreEqual(2, api.Calls.Count);
+        Assert.IsTrue(result.Diagnostics.Any(item => item.Contains("canonical topology is equivalent")));
+    }
+
+    [TestMethod]
     public async Task Route_selection_ignores_unavailable_route_for_same_physical_target()
     {
         var endpoint = Endpoint(Evidence);

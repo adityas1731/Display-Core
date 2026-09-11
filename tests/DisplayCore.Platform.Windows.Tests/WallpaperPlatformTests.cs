@@ -116,6 +116,34 @@ public sealed class WallpaperPlatformTests
     }
 
     [TestMethod]
+    public void Empty_native_monitor_id_is_transient_and_never_a_valid_mapping()
+    {
+        var endpoint = Endpoint("ccd-path");
+
+        var mapping = WallpaperMonitorMapper.Map(endpoint, [endpoint],
+            [Monitor("", "INSTANCE-A")], nativeEnumerationWasTransient: true);
+
+        Assert.IsNull(mapping.Monitor);
+        Assert.IsTrue(mapping.IsTransient);
+        StringAssert.Contains(mapping.Evidence, "Transient");
+    }
+
+    [TestMethod]
+    public void Fresh_enumeration_recovers_and_does_not_reuse_pre_resume_monitor_id()
+    {
+        var endpoint = Endpoint("ccd-path");
+        var beforeResume = WallpaperMonitorMapper.Map(endpoint, [endpoint],
+            [Monitor("wallpaper-path-before-resume", "INSTANCE-A")]);
+        var transient = WallpaperMonitorMapper.Map(endpoint, [endpoint], [], nativeEnumerationWasTransient: true);
+        var afterReconnect = WallpaperMonitorMapper.Map(endpoint, [endpoint],
+            [Monitor("wallpaper-path-after-reconnect", "INSTANCE-A")]);
+
+        Assert.AreEqual("wallpaper-path-before-resume", beforeResume.Monitor!.Id);
+        Assert.IsNull(transient.Monitor);
+        Assert.AreEqual("wallpaper-path-after-reconnect", afterReconnect.Monitor!.Id);
+    }
+
+    [TestMethod]
     public async Task Sta_executor_initializes_apartment_propagates_errors_and_cancellation()
     {
         Assert.AreEqual(ApartmentState.STA, await WallpaperSta.RunAsync(() => Thread.CurrentThread.GetApartmentState()));

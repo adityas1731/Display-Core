@@ -11,6 +11,21 @@ namespace DisplayCore.Platform.Windows.Tests;
 [TestClass]
 public sealed class BackgroundUtilityTests
 {
+    [DataTestMethod]
+    [DataRow(HotkeyAction.OpenDisplayCore)]
+    [DataRow(HotkeyAction.OpenWallpapers)]
+    public async Task Open_actions_route_to_window_without_profile_mutation(HotkeyAction action)
+    {
+        var profile = Profile(); var profiles = new Profiles(profile, Applied()); var registrar = new Registrar();
+        var binding = new ProfileHotkeyBinding(Guid.Empty, HotkeyModifiers.Control, 0x48) { Id = Guid.NewGuid(), Action = action };
+        var hotkeys = new HotkeyService(new HotkeyStore { Items = [binding] }, registrar); var window = new Window();
+        using var controller = new BackgroundUtilityController(profiles, new(profiles), new Tray(), new Startup(), hotkeys,
+            new Dispatcher(), window, () => { });
+        await controller.InitializeAsync(); registrar.Raise(binding.Id);
+        Assert.AreEqual(action == HotkeyAction.OpenWallpapers ? 1 : 0, window.WallpaperOpens);
+        Assert.AreEqual(action == HotkeyAction.OpenDisplayCore ? 1 : 0, window.Opens);
+        Assert.AreEqual(0, profiles.ApplyCalls);
+    }
     [TestMethod]
     public async Task Tray_profile_command_uses_shared_application_profile_service()
     {
@@ -255,7 +270,9 @@ public sealed class BackgroundUtilityTests
 
     private sealed class Window : IBackgroundWindow
     {
-        public void ShowAndActivate() { }
+        public int Opens, WallpaperOpens;
+        public void ShowAndActivate() => Opens++;
+        public void OpenWallpapers() => WallpaperOpens++;
         public void Hide() { }
         public void CloseForExit() { }
     }

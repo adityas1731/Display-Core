@@ -34,12 +34,15 @@ public sealed class WindowsGlobalHotkeyRegistrar : IGlobalHotkeyRegistrar
     public HotkeyRegistrationResult Register(ProfileHotkeyBinding binding)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        var same = _registrations.FirstOrDefault(pair => pair.Value.Id == binding.Id
+            && pair.Value.Modifiers == binding.Modifiers && pair.Value.VirtualKey == binding.VirtualKey);
+        if (same.Key != 0) { _registrations[same.Key] = binding; return new(true); }
         var id = _nextId++;
         if (!RegisterHotKey(_window, id, (uint)binding.Modifiers | NoRepeat, binding.VirtualKey))
             return new(false, "Windows rejected the hotkey: "
                 + new Win32Exception(Marshal.GetLastWin32Error()).Message + ".");
         _registrations.Add(id, binding);
-        _logger.LogInformation("Global hotkey registered for profile {ProfileId}.", binding.ProfileId);
+        _logger.LogDebug("Global hotkey registered for action {Action}.", binding.Action);
         return new(true);
     }
 
@@ -48,10 +51,16 @@ public sealed class WindowsGlobalHotkeyRegistrar : IGlobalHotkeyRegistrar
         foreach (var (id, binding) in _registrations)
         {
             UnregisterHotKey(_window, id);
-            _logger.LogInformation("Global hotkey unregistered for profile {ProfileId}.", binding.ProfileId);
+            _logger.LogDebug("Global hotkey unregistered for action {Action}.", binding.Action);
         }
         _registrations.Clear();
         _nextId = 1;
+    }
+
+    public void Unregister(ProfileHotkeyBinding binding)
+    {
+        foreach (var pair in _registrations.Where(pair => pair.Value == binding).ToArray())
+        { UnregisterHotKey(_window, pair.Key); _registrations.Remove(pair.Key); }
     }
 
     private nint WindowProc(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
@@ -59,7 +68,7 @@ public sealed class WindowsGlobalHotkeyRegistrar : IGlobalHotkeyRegistrar
         if (message == HotkeyMessage && _registrations.TryGetValue(checked((int)wParam), out var binding))
         {
             _logger.LogDebug("Native WM_HOTKEY received for registration {RegistrationId}.", wParam);
-            Pressed?.Invoke(this, new(binding.ProfileId));
+            Pressed?.Invoke(this, new(binding.Id));
         }
         if (message == 0x0082) Detach();
         return DefSubclassProc(hwnd, message, wParam, lParam);

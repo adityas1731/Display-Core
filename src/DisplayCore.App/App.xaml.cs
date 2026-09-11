@@ -7,6 +7,7 @@ using Microsoft.Windows.AppLifecycle;
 using Windows.ApplicationModel.Activation;
 using DisplayCore.Application.Background;
 using DisplayCore.Application.Appearance;
+using DisplayCore.Application.Presentation;
 using DisplayCore.Application.Displays;
 using DisplayCore.Application.Hotkeys;
 using DisplayCore.Platform.Windows.Displays;
@@ -75,6 +76,9 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
 
         var window = new MainWindow();
+        var aliases = new DisplayAliases(new JsonDisplayAliasStore(JsonDisplayAliasStore.DefaultPath));
+        try { await aliases.LoadAsync(); }
+        catch (DisplayAliasException exception) { _logger.LogWarning(exception, "Display names could not be loaded."); }
         _window = window;
         window.ConfigureAppearance(appearance);
         IDisplayChangeSource changes;
@@ -93,38 +97,23 @@ public partial class App : Microsoft.UI.Xaml.Application
             new WindowsDisplayProvider(loggerFactory.CreateLogger<WindowsDisplayProvider>()),
             new JsonDisplayRegistryStore(JsonDisplayRegistryStore.DefaultPath),
             loggerFactory.CreateLogger<IdentityDisplayProvider>());
-        var nativeWallpapers = new WindowsWallpaperProvider();
+        var nativeWallpapers = new WindowsWallpaperProvider(
+            loggerFactory.CreateLogger<WindowsWallpaperProvider>());
         var wallpaperAssignments = new JsonWallpaperStore(JsonWallpaperStore.DefaultPath);
         var wallpaperProvider = new WallpaperReconciliationService(provider, nativeWallpapers,
             wallpaperAssignments,
             logger: loggerFactory.CreateLogger<WallpaperReconciliationService>());
         var refreshSource = new WallpaperRefreshSource(changes,
             logger: loggerFactory.CreateLogger<WallpaperRefreshSource>());
+        refreshSource.ConnectionTransitionStarted += (_, _) => wallpaperProvider.BeginConnectionTransition();
+        refreshSource.FinalAttemptStarting += (_, _) => wallpaperProvider.ExposeTransientWarnings();
         var wallpaperImages = new WindowsWallpaperImageCatalog();
         var wallpaperLibrary = new WallpaperLibraryService(
             new JsonWallpaperLibraryStore(JsonWallpaperLibraryStore.DefaultPath), wallpaperImages);
-        var wallpaperApply = new WallpaperApplyService(nativeWallpapers, wallpaperAssignments,
+        var wallpaperApply = new WallpaperApplyService(provider, nativeWallpapers, wallpaperAssignments,
             wallpaperImages, refreshSource);
         window.ConfigureWallpapers(wallpaperLibrary, wallpaperApply);
-        var profiles = new DisplayProfileService(wallpaperProvider,
-            new JsonDisplayProfileStore(JsonDisplayProfileStore.DefaultPath),
-            new WindowsDisplayProfileApplier(loggerFactory.CreateLogger<WindowsDisplayProfileApplier>()),
-            new WallpaperProfileTransitionCoordinator(wallpaperProvider, refreshSource),
-            logger: loggerFactory.CreateLogger<DisplayProfileService>());
-        var commands = new ProfileCommandService(profiles, loggerFactory.CreateLogger<ProfileCommandService>());
-        window.StartDiscovery(new DisplayDiscoveryService(wallpaperProvider, refreshSource,
-            loggerFactory.CreateLogger<DisplayDiscoveryService>()), profiles, commands, notificationWarning);
-
         var windowHandle = WinRT.Interop.WindowNative.GetWindowHandle(window);
-        ITrayIcon tray;
-        var trayAvailable = true;
-        try { tray = new WindowsTrayIcon(windowHandle, loggerFactory.CreateLogger<WindowsTrayIcon>()); }
-        catch (Exception exception)
-        {
-            trayAvailable = false;
-            tray = new NoTrayIcon();
-            _logger.LogError(exception, "Notification-area initialization failed.");
-        }
         IGlobalHotkeyRegistrar registrar;
         try
         {
@@ -138,6 +127,24 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
         var hotkeys = new HotkeyService(new JsonHotkeyStore(JsonHotkeyStore.DefaultPath), registrar,
             loggerFactory.CreateLogger<HotkeyService>());
+        var profiles = new DisplayProfileService(wallpaperProvider,
+            new JsonDisplayProfileStore(JsonDisplayProfileStore.DefaultPath),
+            new WindowsDisplayProfileApplier(loggerFactory.CreateLogger<WindowsDisplayProfileApplier>()),
+            new WallpaperProfileTransitionCoordinator(wallpaperProvider, refreshSource),
+            logger: loggerFactory.CreateLogger<DisplayProfileService>(), hotkeyDependencies: hotkeys);
+        var commands = new ProfileCommandService(profiles, loggerFactory.CreateLogger<ProfileCommandService>());
+        window.StartDiscovery(new DisplayDiscoveryService(wallpaperProvider, refreshSource,
+            loggerFactory.CreateLogger<DisplayDiscoveryService>()), profiles, commands, notificationWarning);
+
+        ITrayIcon tray;
+        var trayAvailable = true;
+        try { tray = new WindowsTrayIcon(windowHandle, loggerFactory.CreateLogger<WindowsTrayIcon>()); }
+        catch (Exception exception)
+        {
+            trayAvailable = false;
+            tray = new NoTrayIcon();
+            _logger.LogError(exception, "Notification-area initialization failed.");
+        }
         var startup = new WindowsStartupRegistration(loggerFactory.CreateLogger<WindowsStartupRegistration>());
         var dispatcher = new WinUiDispatcher(_dispatcher);
 
@@ -157,6 +164,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             trayAvailable = false;
         }
         window.ConfigureBackground(_background);
+        window.ConfigureInterface(aliases, hotkeys, wallpaperImages, _logging.InitializationError is null);
         _lifetime.Start(trayAvailable && IsBackground(args.Arguments));
     }
 
@@ -213,6 +221,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         public event EventHandler<ProfileHotkeyEventArgs>? Pressed { add { } remove { } }
         public HotkeyRegistrationResult Register(ProfileHotkeyBinding binding) =>
             new(false, "Global hotkey support could not be initialized.");
+        public void Unregister(ProfileHotkeyBinding binding) { }
         public void Clear() { }
         public void Dispose() { }
     }

@@ -31,10 +31,9 @@ The wallpaper transition guard spans both requested application and any automati
 
 ## Current limitations
 
-- Automatic rollback is reserved for T007. If Windows accepts a configuration that fails post-apply verification, DisplayCore reports `PartiallyApplied` and does not issue repeated topology changes.
 - Profile restoration currently targets progressive desktop scan modes. Interlaced scan-line ordering is not persisted in the T006 profile schema and is therefore not guaranteed to round-trip faithfully.
 - Mirrored targets that require sharing one CCD source are not constructed by T006; route selection requires a distinct source for each enabled physical display.
 - DisplayCore must be open to apply profiles and perform wallpaper convergence.
 - T007 recovery is in-process. A crash or power loss can interrupt it; a persistent identity-only transition journal and cautious startup recovery are deferred to a focused follow-up.
 - A technically valid topology can still be visually unusable in ways software discovery cannot observe. A user-facing “Keep changes” watchdog is not part of T007.
-- The minimal profile UI supports saving/overwriting by name, applying, listing, and deleting. It is intentionally not the final interface.
+- The profile drawer captures a selected subset of active displays without applying it and requires a unique name. The underlying full-desktop capture API retains its existing overwrite semantics. Apply and Delete remain separate explicit actions.

@@ -15,6 +15,8 @@ public sealed class ProfileCommandService(IDisplayProfileService profiles,
 {
     private readonly ILogger<ProfileCommandService> _logger = FailureIsolatedLogger.Wrap(logger);
     private int _applying;
+    public Guid? LastAppliedProfileId { get; private set; }
+    public Guid? ObservedProfileId { get; set; }
 
     public async Task<ProfileCommandOutcome> ApplyAsync(Guid profileId, string profileName,
         ProfileCommandSource source, CancellationToken cancellationToken = default)
@@ -26,6 +28,7 @@ public sealed class ProfileCommandService(IDisplayProfileService profiles,
         try
         {
             var result = await profiles.ApplyAsync(profileId, cancellationToken);
+            if (result.Succeeded) LastAppliedProfileId = profileId;
             var feedback = Feedback(profileName, result.Status);
             if (!result.Succeeded)
                 _logger.LogWarning("Profile {ProfileId} requested from {CommandSource} completed with {Outcome}.",

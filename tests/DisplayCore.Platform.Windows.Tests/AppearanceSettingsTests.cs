@@ -6,6 +6,19 @@ namespace DisplayCore.Platform.Windows.Tests;
 [TestClass]
 public sealed class AppearanceSettingsTests
 {
+    [DataTestMethod]
+    [DataRow(AppearancePreference.System)]
+    [DataRow(AppearancePreference.Light)]
+    [DataRow(AppearancePreference.Dark)]
+    public async Task Shared_preference_source_roundtrips_all_shell_and_settings_choices(AppearancePreference preference)
+    {
+        using var fixture = new TemporarySettings();
+        var shared = new AppearanceSettings(new JsonAppearancePreferenceStore(fixture.Path));
+        await shared.SetAsync(preference);
+        Assert.AreEqual(preference, AppearancePresentation.FromIndex(AppearancePresentation.ToIndex(shared.Current)));
+        var restarted = new AppearanceSettings(new JsonAppearancePreferenceStore(fixture.Path));
+        Assert.AreEqual(preference, await restarted.LoadAsync());
+    }
     [TestMethod]
     public async Task Preference_round_trips_through_local_json_settings()
     {

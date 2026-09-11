@@ -14,7 +14,12 @@ public sealed record DisplayPresentation(
     DisplayOrientation Orientation,
     DisplayConnection Connection,
     string? WallpaperFileName,
-    string? WallpaperState);
+    string? WallpaperState)
+{
+    public string DetectedName { get; init; } = Name;
+    public string? CurrentWallpaperPath { get; init; }
+    public bool CurrentWallpaperAvailable { get; init; }
+}
 
 public sealed record KnownDisplayPresentation(DisplayIdentity Identity, string Name,
     bool IsAvailable, IdentityConfidence Confidence);
@@ -55,23 +60,28 @@ public sealed class DisplayTopologyViewModel
         ? ToDetails(display)
         : null;
 
-    public bool Update(DisplaySnapshot snapshot)
+    public bool Update(DisplaySnapshot snapshot, DisplayAliases? aliases = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         var next = snapshot.Displays.Where(entry => entry.Display.IsActive).Select(ToPresentation)
+            .Select(display => display with { Name = aliases?.Resolve(display.Identity, display.Name) ?? display.Name })
             .OrderBy(display => display.Position.X).ThenBy(display => display.Position.Y)
             .ThenBy(display => display.Identity?.Value).ToArray();
         var known = snapshot.KnownDisplays.Select(item => new KnownDisplayPresentation(item.Display.Id,
-                item.Display.FriendlyName, item.IsAvailable, item.Display.Confidence))
+                aliases?.Resolve(item.Display.Id, item.Display.FriendlyName) ?? item.Display.FriendlyName, item.IsAvailable, item.Display.Confidence))
             .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ThenBy(item => item.Identity.Value).ToArray();
         var warnings = snapshot.Warnings.ToArray();
-        if (_discovered.SequenceEqual(next) && _known.SequenceEqual(known) && _warnings.SequenceEqual(warnings))
+        var presentationChanged = !_discovered.SequenceEqual(next) || !_known.SequenceEqual(known);
+        var warningsChanged = !_warnings.SequenceEqual(warnings);
+        if (!presentationChanged && !warningsChanged)
             return false;
+
+        _warnings = warnings;
+        if (!presentationChanged) return false;
 
         var previousSelection = SelectedIdentity;
         _discovered = next;
         _known = known;
-        _warnings = warnings;
         _pendingPositions.Clear();
         SelectedIdentity = previousSelection is { } selected
             && next.Any(display => display.Identity == selected)
@@ -143,7 +153,12 @@ public sealed class DisplayTopologyViewModel
         return new(entry.Identity?.Id, entry.Display.Name, entry.Display.IsActive, entry.Display.IsPrimary,
             entry.Display.Resolution, entry.Display.RefreshRate, entry.Display.Position, entry.Display.Orientation,
             entry.Display.Connection, string.IsNullOrWhiteSpace(path) ? null : Path.GetFileName(path),
-            wallpaper?.RestoreState.ToString());
+            wallpaper?.RestoreState.ToString())
+        {
+            CurrentWallpaperPath = wallpaper?.CurrentPath,
+            CurrentWallpaperAvailable = !string.IsNullOrWhiteSpace(wallpaper?.CurrentPath)
+                && File.Exists(wallpaper.CurrentPath)
+        };
     }
 
     private static DisplayDetailsPresentation ToDetails(DisplayPresentation display) => new(

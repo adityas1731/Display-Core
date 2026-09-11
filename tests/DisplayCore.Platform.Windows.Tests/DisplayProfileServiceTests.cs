@@ -12,20 +12,56 @@ public sealed class DisplayProfileServiceTests
     private static readonly DisplayIdentity Identity = DisplayIdentity.Create();
 
     [TestMethod]
-    public async Task Capture_uses_physical_identity_and_overwrites_by_name()
+    public async Task Capture_uses_physical_identity_and_rejects_equivalent_topology()
     {
         var store = new Store();
         var service = new DisplayProfileService(new Displays(), store, new Applier(), new Transitions());
         var first = await service.CaptureAsync(" Main ");
-        var second = await service.CaptureAsync("main");
+        var duplicate = await Assert.ThrowsExceptionAsync<DuplicateDisplayProfileException>(() =>
+            service.CaptureAsync("main"));
 
-        Assert.AreEqual(first.Id, second.Id);
+        Assert.AreEqual(first.Id, duplicate.ExistingProfile.Id);
+        Assert.AreEqual("Main", duplicate.ExistingProfile.Name);
         Assert.AreEqual(1, store.Items.Length);
-        var target = second.Displays.Single();
+        var target = first.Displays.Single();
         Assert.AreEqual(Identity, target.DisplayId);
         Assert.IsNull(typeof(DisplayProfileTarget).GetProperty("EnumerationId"));
         Assert.AreEqual(new DesktopPosition(0, 0), target.Position);
         Assert.AreEqual(DisplayOrientation.PortraitFlipped, target.Orientation);
+        Assert.AreEqual(1, store.SaveCalls);
+    }
+
+    [TestMethod]
+    public async Task Different_name_with_same_topology_is_rejected_without_persisting()
+    {
+        var store = new Store();
+        var service = new DisplayProfileService(new Displays(), store, new Applier(), new Transitions());
+        var existing = await service.CaptureAsync("Main");
+
+        var duplicate = await Assert.ThrowsExceptionAsync<DuplicateDisplayProfileException>(() =>
+            service.CaptureAsync("Same layout"));
+
+        Assert.AreEqual(existing.Id, duplicate.ExistingProfile.Id);
+        Assert.AreEqual("Main", duplicate.ExistingProfile.Name);
+        Assert.AreEqual(1, store.SaveCalls);
+        Assert.AreEqual(1, store.Items.Length);
+    }
+
+    [TestMethod]
+    public async Task Different_effective_topology_is_allowed_and_historical_duplicates_still_load()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var historical = new DisplayProfile(Guid.NewGuid(), "Historical", [new(Identity, true, true,
+            new(0, 0), new(1080, 1920), new(60, 1), DisplayOrientation.Landscape)], now, now);
+        var duplicate = historical with { Id = Guid.NewGuid(), Name = "Historical duplicate" };
+        var store = new Store { Items = [historical, duplicate] };
+        var service = new DisplayProfileService(new Displays(), store, new Applier(), new Transitions());
+
+        Assert.AreEqual(2, (await service.ListAsync()).Count);
+        var captured = await service.CaptureAsync("Portrait");
+
+        Assert.AreEqual(DisplayOrientation.PortraitFlipped, captured.Displays.Single().Orientation);
+        Assert.AreEqual(3, store.Items.Length);
     }
 
     [TestMethod]
@@ -34,10 +70,27 @@ public sealed class DisplayProfileServiceTests
         var store = new Store();
         var service = new DisplayProfileService(new Displays(), store, new Applier(), new Transitions());
         var profile = await service.CaptureAsync("Zed");
-        await service.CaptureAsync("Alpha");
+        store.Items = [profile, profile with { Id = Guid.NewGuid(), Name = "Alpha",
+            Displays = [profile.Displays.Single() with { Orientation = DisplayOrientation.Landscape }] }];
         CollectionAssert.AreEqual(new[] { "Alpha", "Zed" }, (await service.ListAsync()).Select(item => item.Name).ToArray());
         await service.DeleteAsync(profile.Id);
         Assert.AreEqual("Alpha", (await service.ListAsync()).Single().Name);
+    }
+
+    [TestMethod]
+    public async Task Delete_reports_and_removes_dependent_profile_hotkeys()
+    {
+        var store = new Store(); var dependencies = new Dependencies { Count = 3 };
+        var service = new DisplayProfileService(new Displays(), store, new Applier(), new Transitions(),
+            hotkeyDependencies: dependencies);
+        var profile = await service.CaptureAsync("Main");
+
+        var impact = await service.GetDeleteImpactAsync(profile.Id);
+        await service.DeleteAsync(profile.Id);
+
+        Assert.AreEqual(3, impact.DependentHotkeyCount);
+        Assert.AreEqual(profile.Id, dependencies.Removed);
+        Assert.AreEqual(0, store.Items.Length);
     }
 
     [TestMethod]
@@ -175,10 +228,11 @@ public sealed class DisplayProfileServiceTests
     private sealed class Store : IDisplayProfileStore, IDisplayProfileStoreSession
     {
         public DisplayProfile[] Items = [];
+        public int SaveCalls;
         public IReadOnlyList<DisplayProfile> Profiles => Items;
         public Task<IDisplayProfileStoreSession> OpenAsync(CancellationToken cancellationToken = default) => Task.FromResult<IDisplayProfileStoreSession>(this);
         public Task SaveAsync(IReadOnlyList<DisplayProfile> profiles, CancellationToken cancellationToken = default)
-        { Items = profiles.ToArray(); return Task.CompletedTask; }
+        { SaveCalls++; Items = profiles.ToArray(); return Task.CompletedTask; }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
@@ -221,6 +275,15 @@ public sealed class DisplayProfileServiceTests
         public int Before, After;
         public void BeginProfileTransition() => Before++;
         public void BeginPostApplyConvergence() => After++;
+    }
+
+    private sealed class Dependencies : IProfileHotkeyDependencies
+    {
+        public int Count;
+        public Guid? Removed;
+        public int CountForProfile(Guid profileId) => Count;
+        public Task RemoveForProfileAsync(Guid profileId, CancellationToken cancellationToken = default)
+        { cancellationToken.ThrowIfCancellationRequested(); Removed = profileId; return Task.CompletedTask; }
     }
 
     private sealed class RecordingLogger<T> : ILogger<T>

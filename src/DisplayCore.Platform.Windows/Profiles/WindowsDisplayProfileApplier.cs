@@ -405,8 +405,6 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
         var resolved = active.Select((entry, index) => (entry, resolution: matches.Resolutions[index]))
             .Where(item => item.resolution.Id.HasValue && item.resolution.Confidence is IdentityConfidence.Strong or IdentityConfidence.Exact)
             .ToArray();
-        var actualById = resolved.GroupBy(item => item.resolution.Id!.Value)
-            .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single().entry.Display);
         var diagnostics = new List<string>();
         var expected = profile.Displays.Where(target => target.Enabled).ToArray();
         if (active.Length == 0) diagnostics.Add("Windows reported no active displays.");
@@ -418,25 +416,38 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
             diagnostics.Add("Windows reported an active display with an invalid zero mode.");
         if (resolved.Select(item => item.resolution.Id).Distinct().Count() != resolved.Length)
             diagnostics.Add("Windows reported duplicate resolved physical display identities.");
+        if (resolved.Length != active.Length)
+            diagnostics.Add($"Only {resolved.Length} of {active.Length} active displays resolved to a unique Strong or Exact identity.");
         if (active.Length != expected.Length)
             diagnostics.Add($"Expected {expected.Length} active displays but Windows reported {active.Length}.");
-        foreach (var target in expected)
+
+        var observedTargets = resolved.Select(item => new DisplayProfileTarget(
+            item.resolution.Id!.Value,
+            true,
+            item.entry.Display.IsPrimary,
+            item.entry.Display.Position,
+            item.entry.Display.Resolution,
+            item.entry.Display.RefreshRate,
+            item.entry.Display.Orientation)).ToArray();
+        var requestedTopology = DisplayProfileTopology.Create(profile.Displays);
+        var observedTopology = DisplayProfileTopology.Create(observedTargets);
+        var difference = requestedTopology.DifferenceFrom(observedTopology);
+        if (difference is not null)
         {
-            if (!actualById.TryGetValue(target.DisplayId, out var display))
-            {
-                diagnostics.Add($"Display {target.DisplayId} was not active after apply.");
-                continue;
-            }
-            if (display.IsPrimary != target.Primary) diagnostics.Add($"Display {target.DisplayId} primary state differs.");
-            if (display.Position != target.Position) diagnostics.Add($"Display {target.DisplayId} position differs: {display.Position}.");
-            if (display.Resolution != target.Resolution) diagnostics.Add($"Display {target.DisplayId} resolution differs: {display.Resolution}.");
-            if (display.Orientation != target.Orientation) diagnostics.Add($"Display {target.DisplayId} orientation differs: {display.Orientation}.");
-            if (!Equivalent(display.RefreshRate, target.RefreshRate))
-                diagnostics.Add($"Display {target.DisplayId} refresh rate differs: {display.RefreshRate.Numerator}/{display.RefreshRate.Denominator}.");
+            diagnostics.Add("Topology verification mismatch: " + difference + ".");
+            diagnostics.Add("Requested raw topology: " + DisplayProfileTopology.FormatRaw(profile.Displays));
+            diagnostics.Add("Observed raw topology: " + DisplayProfileTopology.FormatRaw(observedTargets));
+            diagnostics.Add("Requested canonical topology: " + requestedTopology);
+            diagnostics.Add("Observed canonical topology: " + observedTopology);
         }
+        else if (!string.Equals(DisplayProfileTopology.FormatRaw(profile.Displays),
+                     DisplayProfileTopology.FormatRaw(observedTargets), StringComparison.Ordinal))
+            diagnostics.Add("Raw coordinates differ only by canonical translation or excluded-display compaction; canonical topology is equivalent.");
         return diagnostics.Count == 0
             ? new(ProfileApplyStatus.Applied, ["SetDisplayConfig applied and the identity-resolved active topology matches the profile."])
-            : new(ProfileApplyStatus.PartiallyApplied, diagnostics);
+            : difference is null && diagnostics.All(item => item.StartsWith("Raw coordinates differ", StringComparison.Ordinal))
+                ? new(ProfileApplyStatus.Applied, diagnostics)
+                : new(ProfileApplyStatus.PartiallyApplied, diagnostics);
     }
 
     private static bool TrySelectRoutes(IReadOnlyList<(DisplayProfileTarget Target, CcdProfileEndpoint Endpoint)> selected,

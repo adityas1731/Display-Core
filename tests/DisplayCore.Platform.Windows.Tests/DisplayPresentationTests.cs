@@ -92,6 +92,87 @@ public sealed class DisplayPresentationTests
     }
 
     [TestMethod]
+    public void Identical_wallpaper_state_keeps_existing_presentation_instance()
+    {
+        var identity = Id();
+        var entry = Entry(identity, "Display", 0, 0, 1920, 1080, primary: true) with
+        {
+            Wallpaper = new(null, null, "fixture", true, WallpaperRestoreState.NoImage, null)
+        };
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(entry));
+        var original = model.DiscoveredDisplays.Single();
+        var revision = model.Revision;
+
+        Assert.IsFalse(model.Update(Snapshot(entry)));
+        Assert.AreSame(original, model.DiscoveredDisplays.Single());
+        Assert.AreEqual(revision, model.Revision);
+    }
+
+    [TestMethod]
+    public void Wallpaper_path_change_updates_presentation()
+    {
+        var identity = Id();
+        var entry = Entry(identity, "Display", 0, 0, 1920, 1080, primary: true);
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(entry with
+        {
+            Wallpaper = new(@"C:\Fixtures\first.jpg", null, "fixture", true,
+                WallpaperRestoreState.Current, null)
+        }));
+
+        Assert.IsTrue(model.Update(Snapshot(entry with
+        {
+            Wallpaper = new(@"C:\Fixtures\second.jpg", null, "fixture", true,
+                WallpaperRestoreState.Current, null)
+        })));
+        Assert.AreEqual(@"C:\Fixtures\second.jpg", model.SelectedDisplay!.CurrentWallpaperPath);
+    }
+
+    [TestMethod]
+    public void Wallpaper_file_availability_change_updates_presentation()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "DisplayCore-presentation-" + Guid.NewGuid());
+        var path = Path.Combine(directory, "wallpaper.jpg");
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(path, "fixture");
+        try
+        {
+            var identity = Id();
+            var entry = Entry(identity, "Display", 0, 0, 1920, 1080, primary: true) with
+            {
+                Wallpaper = new(path, null, "fixture", true, WallpaperRestoreState.Current, null)
+            };
+            var model = new DisplayTopologyViewModel();
+            Assert.IsTrue(model.Update(Snapshot(entry)));
+            Assert.IsTrue(model.SelectedDisplay!.CurrentWallpaperAvailable);
+
+            File.Delete(path);
+
+            Assert.IsTrue(model.Update(Snapshot(entry)));
+            Assert.IsFalse(model.SelectedDisplay!.CurrentWallpaperAvailable);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
+    public void Display_add_and_remove_each_advance_material_revision()
+    {
+        var first = Id();
+        var second = Id();
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(Entry(first, "First", 0, 0, 1920, 1080, primary: true)));
+        var initial = model.Revision;
+
+        Assert.IsTrue(model.Update(Snapshot(Entry(first, "First", 0, 0, 1920, 1080, primary: true),
+            Entry(second, "Second", 1920, 0, 1920, 1080))));
+        Assert.AreEqual(initial + 1, model.Revision);
+
+        Assert.IsTrue(model.Update(Snapshot(Entry(first, "First", 0, 0, 1920, 1080, primary: true))));
+        Assert.AreEqual(initial + 2, model.Revision);
+    }
+
+    [TestMethod]
     public void Disconnected_monitor_is_removed_from_active_topology_and_retained_as_known()
     {
         var active = Id();
@@ -278,6 +359,31 @@ public sealed class DisplayPresentationTests
         Assert.IsTrue(outcome.Result!.Succeeded);
         Assert.AreEqual(1, service.ApplyCalls);
         Assert.AreEqual(profile.Id, model.LastAppliedProfileId);
+    }
+
+    [TestMethod]
+    public async Task Profile_preview_state_changes_only_when_visible_profile_or_wallpaper_state_changes()
+    {
+        var identity = Id();
+        var profile = Profile(identity);
+        var service = new Profiles(profile);
+        var model = new ProfilesViewModel(service, new ProfileCommandService(service));
+        var current = new DisplayPresentation(identity, "Display", true, true, new(1920, 1080),
+            new(60, 1), new(0, 0), DisplayOrientation.Landscape, DisplayConnection.DisplayPort, null, null)
+        {
+            CurrentWallpaperPath = @"C:\Fixtures\first.jpg"
+        };
+
+        Assert.IsTrue(await model.LoadAsync([], [current]));
+        var revision = model.Revision;
+        Assert.IsFalse(await model.LoadAsync([], [current with { }]));
+        Assert.AreEqual(revision, model.Revision);
+
+        Assert.IsTrue(await model.LoadAsync([], [current with
+        {
+            CurrentWallpaperPath = @"C:\Fixtures\second.jpg"
+        }]));
+        Assert.AreEqual(revision + 1, model.Revision);
     }
 
     private static DisplayIdentity Id() => DisplayIdentity.Create();

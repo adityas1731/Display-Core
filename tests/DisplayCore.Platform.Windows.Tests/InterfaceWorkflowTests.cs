@@ -1,0 +1,350 @@
+using DisplayCore.Application.Displays;
+using DisplayCore.Application.Presentation;
+using DisplayCore.Application.Profiles;
+using DisplayCore.Core.Displays;
+using DisplayCore.Core.Profiles;
+using DisplayCore.Platform.Windows.Persistence;
+
+namespace DisplayCore.Platform.Windows.Tests;
+
+[TestClass]
+public sealed class InterfaceWorkflowTests
+{
+    private static DisplayEntry Entry(DisplayIdentity id, int number, bool primary = false) => new(new(number,
+        "Detected monitor", "route", true, primary, new(1920, 1080), new(60, 1), new(number * 1920, 0),
+        DisplayOrientation.Landscape, DisplayConnection.DisplayPort, null, null), [])
+        { Identity = new(id, IdentityResult.Matched, IdentityConfidence.Exact, "Fixture", []) };
+
+    [TestMethod]
+    public void Dashboard_profiles_put_current_first_then_use_name_order()
+    {
+        var now = DateTimeOffset.UtcNow;
+        ProfileListPresentation Item(string name, bool current) => new(ProfilePresentation.CreatePreview(
+            new(Guid.NewGuid(), name, [], now, now), []), current, false);
+        CollectionAssert.AreEqual(new[] { "Zulu", "Alpha", "Beta" }, DashboardPresentation.OrderedProfiles(
+            [Item("Beta", false), Item("Zulu", true), Item("Alpha", false)]).Select(p => p.Preview.Profile.Name).ToArray());
+    }
+
+    [TestMethod]
+    public async Task Alias_roundtrip_retains_identity_detected_name_and_survives_route_changes()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "DisplayCore-alias-" + Guid.NewGuid(), "aliases.json");
+        try
+        {
+            var id = DisplayIdentity.Create();
+            var aliases = new DisplayAliases(new JsonDisplayAliasStore(path));
+            await aliases.SetAsync(id, "  Work  ");
+            var reloaded = new DisplayAliases(new JsonDisplayAliasStore(path));
+            await reloaded.LoadAsync();
+            var vm = new DisplayTopologyViewModel();
+            vm.Update(new(DateTimeOffset.UtcNow, [Entry(id, 29)], []), reloaded);
+            Assert.AreEqual("Work", vm.Displays.Single().Name);
+            Assert.AreEqual("Detected monitor", vm.Displays.Single().DetectedName);
+            Assert.AreEqual(id, vm.SelectedIdentity);
+            await reloaded.SetAsync(id, null);
+            Assert.AreEqual("Detected monitor", reloaded.Resolve(id, "Detected monitor"));
+            await aliases.LoadAsync();
+            Assert.AreEqual("Detected monitor", aliases.Resolve(id, "Detected monitor"));
+        }
+        finally { if (Directory.Exists(Path.GetDirectoryName(path))) Directory.Delete(Path.GetDirectoryName(path)!, true); }
+    }
+    [DataTestMethod]
+    [DataRow("")][DataRow("   ")][DataRow("Name\n")][DataRow("Bad\tname")]
+    public void Invalid_alias_is_rejected(string name) =>
+        Assert.ThrowsException<DisplayAliasException>(() => DisplayAliases.Validate(name));
+
+    [TestMethod]
+    public void Dashboard_count_and_manual_relative_time_are_session_scoped()
+    {
+        var clock = new Clock();
+        var state = new ManualRefreshPresentation(clock);
+        Assert.AreEqual("", state.Text);
+        Assert.AreEqual("1 Active Display", DashboardPresentation.ActiveCount(1));
+        Assert.AreEqual("3 Active Displays", DashboardPresentation.ActiveCount(3));
+        state.Completed(); Assert.AreEqual("Updated just now", state.Text);
+        clock.Minutes = 1; Assert.AreEqual("Updated 1 min ago", state.Text);
+        clock.Minutes = 2; Assert.AreEqual("Updated 2 mins ago", state.Text);
+    }
+
+    [TestMethod]
+    public void Background_refresh_does_not_change_manual_refresh_timestamp()
+    {
+        var clock = new Clock();
+        var state = new ManualRefreshPresentation(clock);
+        state.Completed();
+        clock.Minutes = 4;
+
+        state.Completed(manual: false);
+
+        Assert.AreEqual("Updated 4 mins ago", state.Text);
+    }
+
+    [TestMethod]
+    public void Refresh_state_ignores_duplicates_and_returns_to_idle_after_completion_or_failure()
+    {
+        var state = new RefreshInteractionState();
+        Assert.IsTrue(state.TryBegin());
+        Assert.IsTrue(state.IsRefreshing);
+        Assert.IsFalse(state.TryBegin());
+        state.End();
+        Assert.IsFalse(state.IsRefreshing);
+        Assert.IsTrue(state.TryBegin());
+        state.End();
+        Assert.IsFalse(state.IsRefreshing);
+    }
+
+    [TestMethod]
+    public void Refresh_motion_respects_system_animation_preference()
+    {
+        Assert.IsTrue(RefreshPresentation.UsesRotation(animationsEnabled: true));
+        Assert.IsFalse(RefreshPresentation.UsesRotation(animationsEnabled: false));
+        Assert.IsTrue(RefreshPresentation.RotationDuration < TimeSpan.FromSeconds(1));
+    }
+
+    [DataTestMethod]
+    [DataRow(0, 760)]
+    [DataRow(100, 660)]
+    [DataRow(759, 1)]
+    [DataRow(760, 0)]
+    [DataRow(800, 720)]
+    [DataRow(1520, 0)]
+    public void Refresh_finishes_at_the_next_complete_rotation_boundary(
+        int elapsedMilliseconds,
+        int expectedRemainingMilliseconds)
+    {
+        Assert.AreEqual(
+            TimeSpan.FromMilliseconds(expectedRemainingMilliseconds),
+            RefreshPresentation.RemainingToRotationBoundary(
+                TimeSpan.FromMilliseconds(elapsedMilliseconds)));
+    }
+
+    [TestMethod]
+    public void Transient_confirmation_is_concise_and_has_a_four_second_lifecycle()
+    {
+        Assert.AreEqual("Profile applied: All 3",
+            TransientToastPresentation.Message("Profile applied: All 3", null));
+        Assert.AreEqual("Wallpaper applied — Display 2",
+            TransientToastPresentation.Message("Wallpaper applied", "Display 2"));
+        Assert.AreEqual(TimeSpan.FromSeconds(4), TransientToastPresentation.TotalDuration);
+    }
+    [DataTestMethod]
+    [DataRow(0d, 180d)]
+    [DataRow(300d, 148d)]
+    [DataRow(350d, 168d)]
+    [DataRow(500d, 180d)]
+    public void Dashboard_profile_preview_width_is_readable_and_bounded(double available, double expected) =>
+        Assert.AreEqual(expected, ProfilePreviewPresentation.DashboardWidth(available), .001);
+
+    [DataTestMethod]
+    [DataRow(0d, 420d)]
+    [DataRow(500d, 250d)]
+    [DataRow(700d, 280d)]
+    [DataRow(875d, 350d)]
+    [DataRow(1200d, 420d)]
+    public void Profiles_page_preview_width_scales_proportionally_within_bounds(double available, double expected) =>
+        Assert.AreEqual(expected, ProfilePreviewPresentation.ProfilesWidth(available), .001);
+
+    [DataTestMethod]
+    [DataRow(180, 256)]
+    [DataRow(256, 256)]
+    [DataRow(320, 512)]
+    [DataRow(480, 512)]
+    [DataRow(800, 1024)]
+    [DataRow(1200, 1200)]
+    public void Wallpaper_preview_decode_sizes_share_bounded_cache_buckets(int requested, int expected) =>
+        Assert.AreEqual(expected, ProfilePreviewPresentation.DecodePixelWidth(requested));
+
+    [DataTestMethod]
+    [DataRow(0d, 1d, .5d, 280d)]
+    [DataRow(600d, 1d, .5d, 350d)]
+    [DataRow(900d, 1d, .5d, 500d)]
+    [DataRow(1400d, 1d, .5d, 520d)]
+    [DataRow(900d, 1d, .2d, 280d)]
+    public void Displays_topology_height_tracks_available_width_with_sensible_limits(
+        double availableWidth,
+        double topologyWidth,
+        double topologyHeight,
+        double expected)
+    {
+        Assert.AreEqual(expected,
+            TopologyViewportPresentation.HeightForWidth(
+                availableWidth, topologyWidth, topologyHeight), .001);
+    }
+
+    [TestMethod]
+    public void Consumed_wheel_delta_is_preserved_when_profile_list_can_scroll()
+    {
+        Assert.IsTrue(ScrollRouting.TryGetTargetOffset(100, 500, -17, out var down));
+        Assert.AreEqual(117, down);
+        Assert.IsTrue(ScrollRouting.TryGetTargetOffset(100, 500, 23, out var up));
+        Assert.AreEqual(77, up);
+    }
+
+    [TestMethod]
+    public void Wheel_is_released_for_chaining_at_profile_list_boundaries()
+    {
+        Assert.IsFalse(ScrollRouting.TryGetTargetOffset(0, 500, 120, out var top));
+        Assert.AreEqual(0, top);
+        Assert.IsFalse(ScrollRouting.TryGetTargetOffset(500, 500, -120, out var bottom));
+        Assert.AreEqual(500, bottom);
+    }
+
+    [TestMethod]
+    public void Wheel_resolver_selects_nearest_scrollable_visual_ancestor()
+    {
+        var outer = new ScrollNode("outer", null, true);
+        var ignored = new ScrollNode("not-scrollable", outer, false);
+        var inner = new ScrollNode("inner", ignored, true);
+        var button = new ScrollNode("button", inner, false);
+
+        var result = ScrollRouting.FindNearest(button, node => node.Parent, node => node.Scrollable);
+
+        Assert.AreSame(inner, result);
+    }
+
+    [TestMethod]
+    public void Wheel_resolver_ignores_non_scrollable_ancestor_and_finds_page_owner()
+    {
+        var page = new ScrollNode("page", null, true);
+        var card = new ScrollNode("card", page, false);
+        var text = new ScrollNode("details", card, false);
+
+        Assert.AreSame(page, ScrollRouting.FindNearest(text, node => node.Parent, node => node.Scrollable));
+    }
+
+    [TestMethod]
+    public void Wheel_resolver_finds_native_gallery_scroll_owner_before_outer_page()
+    {
+        var outer = new ScrollNode("outer", null, true);
+        var gallery = new ScrollNode("grid-view-scroll-viewer", outer, true);
+        var image = new ScrollNode("image", gallery, false);
+
+        Assert.AreSame(gallery, ScrollRouting.FindNearest(image, node => node.Parent, node => node.Scrollable));
+    }
+
+    [TestMethod]
+    public void Wheel_resolver_safely_ignores_disconnected_visual()
+    {
+        ScrollNode? disconnected = null;
+
+        Assert.IsNull(ScrollRouting.FindNearest(disconnected, node => node.Parent, node => node.Scrollable));
+    }
+
+    private sealed record ScrollNode(string Name, ScrollNode? Parent, bool Scrollable);
+
+    [DataTestMethod]
+    [DataRow(899d, true)]
+    [DataRow(900d, false)]
+    public void Dashboard_profile_drawer_uses_overlay_only_when_main_content_would_be_constrained(
+        double width, bool expected) =>
+        Assert.AreEqual(expected, ContextPanelPresentation.DashboardUsesOverlay(width));
+
+    [DataTestMethod]
+    [DataRow(800d, 400d)]
+    [DataRow(1000d, 400d)]
+    [DataRow(1600d, 440d)]
+    public void Dashboard_profile_drawer_width_is_proportional_and_bounded(double width, double expected) =>
+        Assert.AreEqual(expected, ContextPanelPresentation.DashboardWidth(width), .001);
+
+    [DataTestMethod]
+    [DataRow(999d, true)]
+    [DataRow(1000d, false)]
+    public void Wallpaper_panel_uses_overlay_near_the_minimum_window(double width, bool expected) =>
+        Assert.AreEqual(expected, ContextPanelPresentation.WallpaperUsesOverlay(width));
+
+    [DataTestMethod]
+    [DataRow(700d, 3)]
+    [DataRow(900d, 3)]
+    [DataRow(1050d, 4)]
+    [DataRow(1200d, 5)]
+    [DataRow(1800d, 5)]
+    public void Wallpaper_gallery_adapts_columns_from_available_width(double width, int expectedColumns)
+    {
+        var layout = WallpaperGalleryLayout.Measure(width);
+        Assert.AreEqual(expectedColumns, layout.Columns);
+        Assert.AreEqual(width / expectedColumns, layout.ItemWidth, .001);
+    }
+    [TestMethod]
+    public void Current_wallpaper_uses_native_observation_not_saved_intent()
+    {
+        var entry = Entry(DisplayIdentity.Create(), 0) with
+        {
+            Wallpaper = new(@"C:\Fixtures\observed.jpg", null, "Fixture", true,
+                Application.Wallpapers.WallpaperRestoreState.Current, null)
+        };
+        var vm = new DisplayTopologyViewModel(); vm.Update(new(DateTimeOffset.UtcNow, [entry], []));
+        Assert.AreEqual(entry.Wallpaper.CurrentPath, vm.SelectedDisplay!.CurrentWallpaperPath);
+    }
+    [TestMethod]
+    public void Profile_creation_cancel_discards_selection_and_name()
+    {
+        var a = DisplayIdentity.Create(); var b = DisplayIdentity.Create();
+        var state = new ProfileCreationState(); state.Open([a, b]); state.Select(a, false); state.Name = "Work";
+        Assert.IsTrue(state.Selected.SetEquals([b]));
+        state.Close(); Assert.IsFalse(state.IsOpen); Assert.AreEqual(0, state.Selected.Count); Assert.AreEqual("", state.Name);
+    }
+    [TestMethod]
+    public async Task Selected_subset_capture_uses_fresh_geometry_rebases_primary_and_does_not_apply()
+    {
+        var a = DisplayIdentity.Create(); var b = DisplayIdentity.Create();
+        var store = new ProfileStore();
+        var service = new DisplayProfileService(new Displays([Entry(a, 0, true), Entry(b, 1)]), store,
+            new NoApply(), new NoTransition());
+        var profile = await service.CaptureSelectedAsync(" Portrait ", new HashSet<DisplayIdentity> { b });
+        Assert.AreEqual("Portrait", profile.Name);
+        Assert.AreEqual(b, profile.Displays.Single(t => t.Enabled).DisplayId);
+        Assert.IsTrue(profile.Displays.Single(t => t.Enabled).Primary);
+        Assert.AreEqual(new DesktopPosition(0, 0), profile.Displays.Single(t => t.Enabled).Position);
+        Assert.IsFalse(profile.Displays.Single(t => t.DisplayId == a).Enabled);
+        Assert.AreEqual(0, DisplayProfileValidator.Validate(profile).Count);
+        await Assert.ThrowsExceptionAsync<DuplicateDisplayProfileException>(() => service.CaptureSelectedAsync("Portrait", new HashSet<DisplayIdentity> { b }));
+        await Assert.ThrowsExceptionAsync<DisplayProfileException>(() => service.CaptureSelectedAsync("Empty", new HashSet<DisplayIdentity>()));
+        await Assert.ThrowsExceptionAsync<DisplayProfileException>(() => service.CaptureSelectedAsync(" ", new HashSet<DisplayIdentity> { b }));
+    }
+
+    [TestMethod]
+    public async Task Non_contiguous_subset_capture_removes_the_excluded_middle_display_gap()
+    {
+        var a = DisplayIdentity.Create(); var b = DisplayIdentity.Create(); var c = DisplayIdentity.Create();
+        var service = new DisplayProfileService(new Displays([
+            Entry(a, 0, true), Entry(b, 1), Entry(c, 2)]), new ProfileStore(), new NoApply(), new NoTransition());
+
+        var profile = await service.CaptureSelectedAsync("Laptop and vertical", new HashSet<DisplayIdentity> { a, c });
+
+        Assert.AreEqual(new DesktopPosition(0, 0), profile.Displays.Single(target => target.DisplayId == a).Position);
+        Assert.AreEqual(new DesktopPosition(1920, 0), profile.Displays.Single(target => target.DisplayId == c).Position);
+        Assert.IsFalse(profile.Displays.Single(target => target.DisplayId == b).Enabled);
+    }
+    [TestMethod]
+    public async Task Profile_rename_preserves_identity_and_topology_and_rejects_duplicate_name()
+    {
+        var id = DisplayIdentity.Create(); var other = DisplayIdentity.Create();
+        var store = new ProfileStore();
+        var service = new DisplayProfileService(new Displays([Entry(id, 0, true), Entry(other, 1)]), store,
+            new NoApply(), new NoTransition());
+        var main = await service.CaptureSelectedAsync("Main", new HashSet<DisplayIdentity> { id });
+        await service.CaptureSelectedAsync("Portrait", new HashSet<DisplayIdentity> { other });
+
+        var renamed = await service.RenameAsync(main.Id, "  Work  ");
+
+        Assert.AreEqual(main.Id, renamed.Id);
+        Assert.AreEqual("Work", renamed.Name);
+        CollectionAssert.AreEqual(main.Displays.ToArray(), renamed.Displays.ToArray());
+        await Assert.ThrowsExceptionAsync<DisplayProfileException>(() => service.RenameAsync(main.Id, "portrait"));
+        await Assert.ThrowsExceptionAsync<DisplayProfileException>(() => service.RenameAsync(main.Id, " "));
+    }
+    private sealed class Clock : TimeProvider { public int Minutes; public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddMinutes(Minutes); }
+    private sealed class Displays(DisplayEntry[] entries) : IDisplayProvider
+    { public Task<DisplaySnapshot> GetDisplaysAsync(CancellationToken cancellationToken = default) => Task.FromResult(new DisplaySnapshot(DateTimeOffset.UtcNow, entries, [])); }
+    private sealed class ProfileStore : IDisplayProfileStore, IDisplayProfileStoreSession
+    {
+        public IReadOnlyList<DisplayProfile> Profiles { get; private set; } = [];
+        public Task<IDisplayProfileStoreSession> OpenAsync(CancellationToken cancellationToken = default) => Task.FromResult<IDisplayProfileStoreSession>(this);
+        public Task SaveAsync(IReadOnlyList<DisplayProfile> profiles, CancellationToken cancellationToken = default) { Profiles = profiles; return Task.CompletedTask; }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+    private sealed class NoApply : IDisplayProfileApplier
+    { public Task<ProfileApplyResult> ApplyAsync(DisplayProfile profile, IReadOnlyList<KnownDisplay> knownDisplays, DisplayProfileApplyContext context, CancellationToken cancellationToken = default) => throw new AssertFailedException("Capture must not apply."); }
+    private sealed class NoTransition : IProfileTransitionCoordinator
+    { public void BeginProfileTransition() => throw new AssertFailedException(); public void BeginPostApplyConvergence() => throw new AssertFailedException(); }
+}

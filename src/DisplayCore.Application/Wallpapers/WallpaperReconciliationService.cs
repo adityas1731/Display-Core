@@ -25,6 +25,8 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
     private bool _protectingTopology;
     private int _convergedReads;
     private int _profileTransitionRequested;
+    private int _transientWarningsRequested;
+    private volatile bool _showTransientWarnings;
     private readonly ILogger<WallpaperReconciliationService> _logger = FailureIsolatedLogger.Wrap(logger);
 
     private sealed class RestoreOperation
@@ -59,6 +61,8 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                 _topology = null;
                 BeginProtection();
             }
+            if (Interlocked.Exchange(ref _transientWarningsRequested, 0) != 0)
+                _showTransientWarnings = true;
             WriteDecision(new(_time.GetUtcNow(), null, null, null, _topology ?? "{}", null, null, null, null, null,
                 "Discovery start", "Starting display discovery and identity reconciliation.", _protectingTopology,
                 _operations.Values.Sum(operation => operation.Attempts)));
@@ -146,7 +150,9 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                     var id = entry.Identity?.Id;
                     var saved = id.HasValue ? assignments.GetValueOrDefault(id.Value) : null;
                     var state = WallpaperRestoreState.Current;
-                    string? warning = current.Warning ?? inspection.Warning;
+                    string? warning = current.State == WallpaperReadState.Transient && !_showTransientWarnings
+                        ? null
+                        : current.Warning ?? inspection.Warning;
                     var action = "No-op";
                     var reason = "Current wallpaper equals the trusted assignment.";
                     var entryConverged = true;
@@ -156,6 +162,13 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                         state = WallpaperRestoreState.Ineligible;
                         action = "Unresolved";
                         reason = "Identity is not Strong/Exact and uniquely resolved.";
+                    }
+                    else if (current.State == WallpaperReadState.Transient)
+                    {
+                        state = WallpaperRestoreState.Pending;
+                        action = "Retry";
+                        reason = current.Warning ?? "Windows has not exposed a usable wallpaper monitor mapping yet.";
+                        entryConverged = false;
                     }
                     else if (!inspection.CanManage || current.State is WallpaperReadState.Unavailable or WallpaperReadState.Unmapped)
                     {
@@ -238,6 +251,18 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                                     WallpaperRestoreState.Pending, "SetWallpaper complete",
                                     "IDesktopWallpaper.SetWallpaper returned successfully; awaiting readback.", true, operation.Attempts));
                                 state = WallpaperRestoreState.Pending;
+                            }
+                            catch (WallpaperTransientException exception)
+                            {
+                                _logger.LogDebug(exception,
+                                    "Wallpaper restore mapping is temporarily unavailable for {DisplayName}; the bounded convergence window will retry.",
+                                    entry.Display.Name);
+                                operation.Attempts--;
+                                operation.AwaitingConfirmation = false;
+                                warning = _showTransientWarnings ? exception.Message : null;
+                                state = WallpaperRestoreState.Pending;
+                                action = "Retry";
+                                reason = exception.Message;
                             }
                             catch (WallpaperException exception)
                             {
@@ -322,6 +347,7 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                     if (_convergedReads >= RequiredConvergedReads)
                     {
                         _protectingTopology = false;
+                        _showTransientWarnings = false;
                         _operations.Clear();
                         _manualCandidates.Clear();
                     }
@@ -347,6 +373,19 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
         Interlocked.Exchange(ref _profileTransitionRequested, 1);
     }
 
+    public void BeginConnectionTransition()
+    {
+        _logger.LogInformation("Wallpaper protection requested for a display, reconnect, or resume transition.");
+        _showTransientWarnings = false;
+        Interlocked.Exchange(ref _profileTransitionRequested, 1);
+    }
+
+    public void ExposeTransientWarnings()
+    {
+        _logger.LogWarning("Wallpaper convergence reached its final bounded attempt; unresolved native mappings will now be reported.");
+        Interlocked.Exchange(ref _transientWarningsRequested, 1);
+    }
+
     private ManualCandidate ObserveCandidate(DisplayIdentity id, string? path)
     {
         if (_manualCandidates.TryGetValue(id, out var candidate) && SamePath(candidate.Path, path)) candidate.Reads++;
@@ -368,6 +407,7 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
     private void BeginProtection()
     {
         _protectingTopology = true;
+        _showTransientWarnings = false;
         _convergedReads = 0;
         _operations.Clear();
         _manualCandidates.Clear();
@@ -376,6 +416,7 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
     private void ResetTopology()
     {
         _topology = null;
+        _showTransientWarnings = false;
         BeginProtection();
     }
 

@@ -49,8 +49,14 @@ public interface IDisplayProfileApplier
 
 public interface IDisplayProfileService
 {
+    Task<DisplayProfile> CaptureSelectedAsync(string name, IReadOnlySet<DisplayIdentity> selected,
+        CancellationToken cancellationToken = default) => throw new NotSupportedException("Subset capture is unavailable.");
     Task<IReadOnlyList<DisplayProfile>> ListAsync(CancellationToken cancellationToken = default);
     Task<DisplayProfile> CaptureAsync(string name, CancellationToken cancellationToken = default);
+    Task<DisplayProfile> RenameAsync(Guid id, string name, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Profile rename is unavailable.");
+    Task<ProfileDeletionImpact> GetDeleteImpactAsync(Guid id, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new ProfileDeletionImpact(0));
     Task DeleteAsync(Guid id, CancellationToken cancellationToken = default);
     Task<ProfileApplyResult> ApplyAsync(Guid id, CancellationToken cancellationToken = default);
 }
@@ -61,4 +67,18 @@ public interface IProfileTransitionCoordinator
     void BeginPostApplyConvergence();
 }
 
-public sealed class DisplayProfileException(string message, Exception? innerException = null) : Exception(message, innerException);
+public class DisplayProfileException(string message, Exception? innerException = null) : Exception(message, innerException);
+
+public sealed class DuplicateDisplayProfileException(DisplayProfile existingProfile)
+    : DisplayProfileException($"This display configuration is already saved as {existingProfile.Name}.")
+{
+    public DisplayProfile ExistingProfile { get; } = existingProfile;
+}
+
+public sealed record ProfileDeletionImpact(int DependentHotkeyCount);
+
+public interface IProfileHotkeyDependencies
+{
+    int CountForProfile(Guid profileId);
+    Task RemoveForProfileAsync(Guid profileId, CancellationToken cancellationToken = default);
+}

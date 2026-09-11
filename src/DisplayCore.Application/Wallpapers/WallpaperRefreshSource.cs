@@ -54,9 +54,19 @@ public sealed class WallpaperRefreshSource : IDisplayChangeSource, IDisplayConve
         _logger = FailureIsolatedLogger.Wrap(logger);
         _followup = new Timer(_ => OnFollowup());
         native.Changed += OnNativeChanged;
+        if (native is IDisplayConnectionChangeSource connectionChanges)
+            connectionChanges.ConnectionChanged += OnConnectionChanged;
     }
 
     public event EventHandler? Changed;
+    public event EventHandler? ConnectionTransitionStarted;
+    public event EventHandler? FinalAttemptStarting;
+
+    private void OnConnectionChanged(object? sender, EventArgs args)
+    {
+        _logger.LogInformation("Display connection or resume notification started a protected wallpaper convergence epoch.");
+        NotifySafely(ConnectionTransitionStarted, "connection transition");
+    }
 
     private void OnNativeChanged(object? sender, EventArgs args)
     {
@@ -96,12 +106,19 @@ public sealed class WallpaperRefreshSource : IDisplayChangeSource, IDisplayConve
 
     private void OnFollowup()
     {
+        var finalAttempt = false;
         lock (_gate)
         {
             if (_disposed || !_active) return;
             _followups++;
+            finalAttempt = _followups >= _maximumFollowups;
             if (_followups < _maximumFollowups)
                 _followup.Change(_followupInterval, Timeout.InfiniteTimeSpan);
+        }
+        if (finalAttempt)
+        {
+            _logger.LogWarning("Wallpaper convergence is starting its final bounded follow-up.");
+            NotifySafely(FinalAttemptStarting, "final convergence attempt");
         }
         RaiseChanged("Bounded convergence follow-up.");
     }
@@ -146,6 +163,20 @@ public sealed class WallpaperRefreshSource : IDisplayChangeSource, IDisplayConve
         catch { /* diagnostics must never affect refresh */ }
     }
 
+    private void NotifySafely(EventHandler? handler, string notification)
+    {
+        if (handler is null) return;
+        foreach (EventHandler subscriber in handler.GetInvocationList())
+        {
+            try { subscriber(this, EventArgs.Empty); }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception,
+                    "A wallpaper {Notification} observer failed; convergence will continue.", notification);
+            }
+        }
+    }
+
     public void Dispose()
     {
         lock (_gate)
@@ -154,6 +185,8 @@ public sealed class WallpaperRefreshSource : IDisplayChangeSource, IDisplayConve
             _disposed = true;
             _active = false;
             _native.Changed -= OnNativeChanged;
+            if (_native is IDisplayConnectionChangeSource connectionChanges)
+                connectionChanges.ConnectionChanged -= OnConnectionChanged;
             _followup.Dispose();
         }
         _native.Dispose();

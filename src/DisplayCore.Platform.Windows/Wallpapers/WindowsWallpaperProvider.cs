@@ -1,26 +1,33 @@
 using System.Runtime.InteropServices;
 using DisplayCore.Application.Displays;
+using DisplayCore.Application.Diagnostics;
 using DisplayCore.Application.Wallpapers;
 using DisplayCore.Core.Displays;
 using DisplayCore.Platform.Windows.Displays;
+using Microsoft.Extensions.Logging;
 
 namespace DisplayCore.Platform.Windows.Wallpapers;
 
-public sealed class WindowsWallpaperProvider : IWallpaperProvider
+public sealed class WindowsWallpaperProvider(ILogger<WindowsWallpaperProvider>? logger = null) : IWallpaperProvider
 {
+    private readonly ILogger<WindowsWallpaperProvider> _logger = FailureIsolatedLogger.Wrap(logger);
+
     public bool FileExists(string path) => File.Exists(path);
 
     public Task<WallpaperInspection> InspectAsync(IReadOnlyList<DisplayEntry> displays, CancellationToken cancellationToken = default)
         => WallpaperSta.RunAsync(() => WallpaperSta.WithDesktop(api =>
         {
             var (position, canManage, warning) = ReadMode(api);
-            var monitors = ReadMonitors(api, cancellationToken);
+            var enumeration = ReadMonitors(api, cancellationToken);
             var observations = displays.Select(display =>
             {
-                var mapping = WallpaperMonitorMapper.Map(display, displays, monitors);
+                var mapping = WallpaperMonitorMapper.Map(display, displays, enumeration.Monitors,
+                    enumeration.TransientEntries > 0);
                 return mapping.Monitor is { } monitor
                     ? new WallpaperObservation(display.Display.EnumerationId, monitor.State, monitor.Path, mapping.Evidence, monitor.Warning, monitor.Id)
-                    : new WallpaperObservation(display.Display.EnumerationId, WallpaperReadState.Unmapped, null, mapping.Evidence, mapping.Evidence);
+                    : new WallpaperObservation(display.Display.EnumerationId,
+                        mapping.IsTransient ? WallpaperReadState.Transient : WallpaperReadState.Unmapped,
+                        null, mapping.Evidence, mapping.Evidence);
             }).ToArray();
             return new WallpaperInspection(observations, position, canManage, warning);
         }), cancellationToken);
@@ -43,13 +50,21 @@ public sealed class WindowsWallpaperProvider : IWallpaperProvider
         {
             var (_, canManage, warning) = ReadMode(api);
             if (!canManage) throw new WallpaperException(warning!);
-            var monitors = ReadMonitors(api, cancellationToken);
-            var mapping = WallpaperMonitorMapper.Map(candidates[0], fresh.Displays, monitors);
+            var enumeration = ReadMonitors(api, cancellationToken);
+            var mapping = WallpaperMonitorMapper.Map(candidates[0], fresh.Displays, enumeration.Monitors,
+                enumeration.TransientEntries > 0);
             if (mapping.Monitor is not { State: WallpaperReadState.Image or WallpaperReadState.NoImage } monitor)
-                throw new WallpaperException("Restore cancelled: " + mapping.Evidence);
+                throw mapping.IsTransient
+                    ? new WallpaperTransientException("Wallpaper monitor mapping is temporarily unavailable while Windows reconnects displays.")
+                    : new WallpaperException("Restore cancelled: " + mapping.Evidence);
             cancellationToken.ThrowIfCancellationRequested();
             if (!string.Equals(monitor.Path, path, StringComparison.OrdinalIgnoreCase))
                 Check(api.SetWallpaper(monitor.Id, path), "SetWallpaper");
+            cancellationToken.ThrowIfCancellationRequested();
+            var read = api.GetWallpaper(monitor.Id, out var pointer);
+            var confirmed = TakeString(read, pointer, "GetWallpaper");
+            if (!string.Equals(confirmed, path, StringComparison.OrdinalIgnoreCase))
+                throw new WallpaperException("Windows did not confirm the requested wallpaper on the selected display.");
             return true;
         }), cancellationToken);
     }
@@ -64,17 +79,31 @@ public sealed class WindowsWallpaperProvider : IWallpaperProvider
             supported ? null : "Wallpaper capture/restore paused: Span, slideshow, disabled background or remote-session state is not managed by T005.");
     }
 
-    private static List<WallpaperMonitor> ReadMonitors(IDesktopWallpaper api, CancellationToken cancellationToken)
+    private WallpaperMonitorEnumeration ReadMonitors(IDesktopWallpaper api, CancellationToken cancellationToken)
     {
         Check(api.GetMonitorDevicePathCount(out var count), "GetMonitorDevicePathCount");
         if (count > 128) throw new WallpaperException("Wallpaper API returned an unreasonable monitor count.");
         var monitors = new List<WallpaperMonitor>();
+        var transientEntries = 0;
         for (uint i = 0; i < count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var idResult = api.GetMonitorDevicePathAt(i, out var pointer);
-            var id = TakeString(idResult, pointer, "GetMonitorDevicePathAt");
-            if (string.IsNullOrWhiteSpace(id)) throw new WallpaperException("Wallpaper API returned an empty monitor ID.");
+            string id;
+            try { id = TakeString(idResult, pointer, "GetMonitorDevicePathAt"); }
+            catch (WallpaperException exception)
+            {
+                transientEntries++;
+                _logger.LogDebug(exception,
+                    "Native wallpaper monitor entry {MonitorIndex} is temporarily unavailable.", i);
+                continue;
+            }
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                transientEntries++;
+                _logger.LogDebug("Native wallpaper monitor entry {MonitorIndex} temporarily returned an empty ID.", i);
+                continue;
+            }
             var rectResult = api.GetMonitorRECT(id, out var rect);
             var attached = rectResult == 0 && rect.Right > rect.Left && rect.Bottom > rect.Top;
             if (!attached) { monitors.Add(new(id, null, false, WallpaperReadState.Unmapped, null, "Detached or inaccessible wallpaper monitor.")); continue; }
@@ -88,8 +117,13 @@ public sealed class WindowsWallpaperProvider : IWallpaperProvider
             }
             catch (WallpaperException exception) { monitors.Add(new(id, device, true, WallpaperReadState.Unavailable, null, exception.Message)); }
         }
-        return monitors;
+        _logger.LogDebug(
+            "Native wallpaper monitor enumeration completed: reported={ReportedCount}; usable={UsableCount}; transient={TransientCount}.",
+            count, monitors.Count, transientEntries);
+        return new(monitors, transientEntries);
     }
+
+    private sealed record WallpaperMonitorEnumeration(IReadOnlyList<WallpaperMonitor> Monitors, int TransientEntries);
 
     private static string TakeString(int result, nint pointer, string operation)
     {

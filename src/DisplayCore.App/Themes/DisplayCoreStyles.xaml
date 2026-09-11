@@ -4,48 +4,56 @@
 
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
-            <SolidColorBrush x:Key="DisplayCoreWindowBackgroundBrush" Color="#FFF8F5F1" />
-            <SolidColorBrush x:Key="DisplayCoreNavigationBackgroundBrush" Color="#FFF0ECE7" />
-            <SolidColorBrush x:Key="DisplayCoreSurfaceBrush" Color="#FFFFFCF9" />
-            <SolidColorBrush x:Key="DisplayCoreSurfaceSecondaryBrush" Color="#FFF2EEEA" />
-            <SolidColorBrush x:Key="DisplayCoreSurfaceHoverBrush" Color="#FFEAE5E1" />
-            <SolidColorBrush x:Key="DisplayCoreBorderBrush" Color="#FFD9D2DC" />
-            <SolidColorBrush x:Key="DisplayCoreTextPrimaryBrush" Color="#FF28252C" />
-            <SolidColorBrush x:Key="DisplayCoreTextSecondaryBrush" Color="#FF67616E" />
-            <SolidColorBrush x:Key="DisplayCoreTextTertiaryBrush" Color="#FF827B89" />
-            <SolidColorBrush x:Key="DisplayCoreAccentBrush" Color="#FF6852C8" />
-            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF6852C8" />
-            <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E66852C8" />
-            <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC6852C8" />
-            <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FF6852C8" />
-            <SolidColorBrush x:Key="DisplayCoreAccentSoftBrush" Color="#FFEAE4FA" />
-            <SolidColorBrush x:Key="DisplayCoreAccentBorderBrush" Color="#FF7460CF" />
-            <SolidColorBrush x:Key="DisplayCoreDisplaySurfaceBrush" Color="#FFF1EDF2" />
-            <SolidColorBrush x:Key="DisplayCoreDisplaySelectedBrush" Color="#FFE9E3F8" />
-            <SolidColorBrush x:Key="DisplayCoreBadgeBrush" Color="#FFE4DEF4" />
+            <SolidColorBrush x:Key="DisplayCoreWindowBackgroundBrush" Color="#FFF7F5F0" />
+            <SolidColorBrush x:Key="DisplayCoreNavigationBackgroundBrush" Color="#FFEFede7" />
+            <SolidColorBrush x:Key="DisplayCoreSurfaceBrush" Color="#FFFCFBF7" />
+            <SolidColorBrush x:Key="DisplayCoreSurfaceSecondaryBrush" Color="#FFECE9E2" />
+            <SolidColorBrush x:Key="DisplayCoreSurfaceHoverBrush" Color="#FFE4E0D8" />
+            <SolidColorBrush x:Key="DisplayCoreBorderBrush" Color="#FFD5D1C8" />
+            <SolidColorBrush x:Key="DisplayCoreTextPrimaryBrush" Color="#FF242321" />
+            <SolidColorBrush x:Key="DisplayCoreTextSecondaryBrush" Color="#FF66635D" />
+            <SolidColorBrush x:Key="DisplayCoreTextTertiaryBrush" Color="#FF7D7971" />
+            <SolidColorBrush x:Key="DisplayCoreAccentBrush" Color="#FF59469B" />
+            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF59469B" />
+            <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E659469B" />
+            <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC59469B" />
+            <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FF59469B" />
+            <SolidColorBrush x:Key="DisplayCoreAccentSoftBrush" Color="#FFEAE5F4" />
+            <SolidColorBrush x:Key="DisplayCoreAccentBorderBrush" Color="#FF6752AB" />
+            <SolidColorBrush x:Key="DisplayCoreDisplaySurfaceBrush" Color="#FFE9E6DF" />
+            <SolidColorBrush x:Key="DisplayCoreDisplaySelectedBrush" Color="#FFE8E1D0" />
+            <SolidColorBrush x:Key="DisplayCoreBadgeBrush" Color="#FFE6E2DA" />
+            <SolidColorBrush x:Key="DisplayCoreSegmentTrackBrush" Color="#FFE4E0D8" />
+            <SolidColorBrush x:Key="DisplayCoreSegmentSelectedBrush" Color="#FFF1E4C3" />
+            <SolidColorBrush x:Key="DisplayCoreSegmentSelectedTextBrush" Color="#FF29251C" />
             <SolidColorBrush x:Key="DisplayCoreDangerBrush" Color="#FFB42318" />
+            <SolidColorBrush x:Key="DisplayCoreRunningStatusBrush" Color="#FF66806D" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
-            <SolidColorBrush x:Key="DisplayCoreWindowBackgroundBrush" Color="#FF17161B" />
-            <SolidColorBrush x:Key="DisplayCoreNavigationBackgroundBrush" Color="#FF1E1D23" />
-            <SolidColorBrush x:Key="DisplayCoreSurfaceBrush" Color="#FF242229" />
-            <SolidColorBrush x:Key="DisplayCoreSurfaceSecondaryBrush" Color="#FF2B2931" />
-            <SolidColorBrush x:Key="DisplayCoreSurfaceHoverBrush" Color="#FF34313B" />
-            <SolidColorBrush x:Key="DisplayCoreBorderBrush" Color="#FF3D3946" />
-            <SolidColorBrush x:Key="DisplayCoreTextPrimaryBrush" Color="#FFF2F0F6" />
-            <SolidColorBrush x:Key="DisplayCoreTextSecondaryBrush" Color="#FFBBB6C4" />
-            <SolidColorBrush x:Key="DisplayCoreTextTertiaryBrush" Color="#FF958E9E" />
-            <SolidColorBrush x:Key="DisplayCoreAccentBrush" Color="#FFA99AF5" />
-            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF8069DC" />
-            <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E68069DC" />
-            <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC8069DC" />
-            <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FFA99AF5" />
-            <SolidColorBrush x:Key="DisplayCoreAccentSoftBrush" Color="#FF302A47" />
-            <SolidColorBrush x:Key="DisplayCoreAccentBorderBrush" Color="#FF9E8DF0" />
-            <SolidColorBrush x:Key="DisplayCoreDisplaySurfaceBrush" Color="#FF2B2931" />
-            <SolidColorBrush x:Key="DisplayCoreDisplaySelectedBrush" Color="#FF302A47" />
-            <SolidColorBrush x:Key="DisplayCoreBadgeBrush" Color="#FF393151" />
+            <SolidColorBrush x:Key="DisplayCoreWindowBackgroundBrush" Color="#FF181817" />
+            <SolidColorBrush x:Key="DisplayCoreNavigationBackgroundBrush" Color="#FF1E1E1C" />
+            <SolidColorBrush x:Key="DisplayCoreSurfaceBrush" Color="#FF252522" />
+            <SolidColorBrush x:Key="DisplayCoreSurfaceSecondaryBrush" Color="#FF2D2D29" />
+            <SolidColorBrush x:Key="DisplayCoreSurfaceHoverBrush" Color="#FF373630" />
+            <SolidColorBrush x:Key="DisplayCoreBorderBrush" Color="#FF45433C" />
+            <SolidColorBrush x:Key="DisplayCoreTextPrimaryBrush" Color="#FFF2EFE7" />
+            <SolidColorBrush x:Key="DisplayCoreTextSecondaryBrush" Color="#FFC0BBB0" />
+            <SolidColorBrush x:Key="DisplayCoreTextTertiaryBrush" Color="#FF9B968B" />
+            <SolidColorBrush x:Key="DisplayCoreAccentBrush" Color="#FFB5A5EB" />
+            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF7562B7" />
+            <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E67562B7" />
+            <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC7562B7" />
+            <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FFB5A5EB" />
+            <SolidColorBrush x:Key="DisplayCoreAccentSoftBrush" Color="#FF302C3D" />
+            <SolidColorBrush x:Key="DisplayCoreAccentBorderBrush" Color="#FFA898DF" />
+            <SolidColorBrush x:Key="DisplayCoreDisplaySurfaceBrush" Color="#FF30302B" />
+            <SolidColorBrush x:Key="DisplayCoreDisplaySelectedBrush" Color="#FF3B372E" />
+            <SolidColorBrush x:Key="DisplayCoreBadgeBrush" Color="#FF373630" />
+            <SolidColorBrush x:Key="DisplayCoreSegmentTrackBrush" Color="#FF30302B" />
+            <SolidColorBrush x:Key="DisplayCoreSegmentSelectedBrush" Color="#FFEDE1C4" />
+            <SolidColorBrush x:Key="DisplayCoreSegmentSelectedTextBrush" Color="#FF29251C" />
             <SolidColorBrush x:Key="DisplayCoreDangerBrush" Color="#FFFFB4AB" />
+            <SolidColorBrush x:Key="DisplayCoreRunningStatusBrush" Color="#FF789681" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Default">
             <SolidColorBrush x:Key="DisplayCoreWindowBackgroundBrush" Color="#FFF8F5F1" />
@@ -68,6 +76,10 @@
             <SolidColorBrush x:Key="DisplayCoreDisplaySelectedBrush" Color="#FFE9E3F8" />
             <SolidColorBrush x:Key="DisplayCoreBadgeBrush" Color="#FFE4DEF4" />
             <SolidColorBrush x:Key="DisplayCoreDangerBrush" Color="#FFB42318" />
+            <SolidColorBrush x:Key="DisplayCoreRunningStatusBrush" Color="#FF66806D" />
+            <SolidColorBrush x:Key="DisplayCoreSegmentTrackBrush" Color="#FFE4E0D8" />
+            <SolidColorBrush x:Key="DisplayCoreSegmentSelectedBrush" Color="#FFF1E4C3" />
+            <SolidColorBrush x:Key="DisplayCoreSegmentSelectedTextBrush" Color="#FF29251C" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
             <SolidColorBrush x:Key="DisplayCoreWindowBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
@@ -90,42 +102,55 @@
             <SolidColorBrush x:Key="DisplayCoreDisplaySelectedBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="DisplayCoreBadgeBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="DisplayCoreDangerBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="DisplayCoreRunningStatusBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="DisplayCoreSegmentTrackBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="DisplayCoreSegmentSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="DisplayCoreSegmentSelectedTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 
+    <FontFamily x:Key="DisplayCoreFontFamily">ms-appx:///Assets/Fonts/Geist-Variable.ttf#Geist</FontFamily>
+
     <Style x:Key="DisplayCorePageTitleTextStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="Segoe UI Variable Display" />
+        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
         <Setter Property="FontSize" Value="28" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
     </Style>
     <Style x:Key="DisplayCoreSectionTitleTextStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="Segoe UI Variable Display" />
+        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
         <Setter Property="FontSize" Value="18" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
     </Style>
     <Style x:Key="DisplayCoreBodyTextStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="Segoe UI Variable Text" />
+        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
         <Setter Property="FontSize" Value="14" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextSecondaryBrush}" />
     </Style>
     <Style x:Key="DisplayCoreBodyStrongTextStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="Segoe UI Variable Text" />
+        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
         <Setter Property="FontSize" Value="15" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
     </Style>
     <Style x:Key="DisplayCoreMetadataTextStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="Segoe UI Variable Text" />
+        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextTertiaryBrush}" />
     </Style>
     <Style x:Key="DisplayCoreMetadataLabelStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="Segoe UI Variable Text" />
+        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextTertiaryBrush}" />
+    </Style>
+    <Style x:Key="DisplayCoreToastTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
+        <Setter Property="TextWrapping" Value="NoWrap" />
     </Style>
     <Style x:Key="DisplayCoreSurfaceStyle" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceBrush}" />
@@ -150,5 +175,65 @@
     </Style>
     <Style x:Key="DisplayCoreDangerButtonStyle" TargetType="Button" BasedOn="{StaticResource DisplayCoreQuietButtonStyle}">
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreDangerBrush}" />
+    </Style>
+    <Style x:Key="DisplayCoreIconActionButtonStyle" TargetType="Button">
+        <Setter Property="MinWidth" Value="36" />
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Root" Background="Transparent" CornerRadius="18">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Root.Background" Value="{ThemeResource DisplayCoreSurfaceHoverBrush}" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Root.Opacity" Value=".68" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value=".42" /></VisualState.Setters></VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="DisplayCoreSegmentedRadioButtonStyle" TargetType="RadioButton">
+        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextSecondaryBrush}" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="8,6" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Root" Background="Transparent" CornerRadius="9"
+                            Padding="{TemplateBinding Padding}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Root.Background" Value="{ThemeResource DisplayCoreSurfaceHoverBrush}" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Root.Opacity" Value=".72" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value=".42" /></VisualState.Setters></VisualState>
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="CheckStates">
+                                <VisualState x:Name="Unchecked" />
+                                <VisualState x:Name="Checked"><VisualState.Setters><Setter Target="Presenter.Foreground" Value="{ThemeResource DisplayCoreSegmentSelectedTextBrush}" /></VisualState.Setters></VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter x:Name="Presenter" Content="{TemplateBinding Content}"
+                                          Foreground="{TemplateBinding Foreground}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 </ResourceDictionary>

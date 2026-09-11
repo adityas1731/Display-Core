@@ -29,6 +29,12 @@ public interface IDisplayChangeSource : IDisposable
     event EventHandler? Changed;
 }
 
+/// <summary>Distinguishes connection/resume churn from steady-state wallpaper-setting notifications.</summary>
+public interface IDisplayConnectionChangeSource
+{
+    event EventHandler? ConnectionChanged;
+}
+
 /// <summary>Receives completed observations so an event-scoped change source can stop follow-up work once state converges.</summary>
 public interface IDisplayConvergenceSource
 {

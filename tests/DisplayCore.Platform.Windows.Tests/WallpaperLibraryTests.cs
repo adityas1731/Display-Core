@@ -107,6 +107,87 @@ public sealed class WallpaperLibraryTests
     }
 
     [TestMethod]
+    public void Library_selection_supports_single_multiple_deselect_and_cancel_without_apply_state()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var selection = new WallpaperLibrarySelection();
+
+        selection.Begin();
+        Assert.IsTrue(selection.Toggle(first));
+        Assert.IsTrue(selection.Toggle(second));
+        CollectionAssert.AreEquivalent(new[] { first, second }, selection.Selected.ToArray());
+        Assert.IsTrue(selection.Toggle(first));
+        CollectionAssert.AreEqual(new[] { second }, selection.Selected.ToArray());
+
+        selection.Cancel();
+        Assert.IsFalse(selection.IsActive);
+        Assert.AreEqual(0, selection.Selected.Count);
+    }
+
+    [TestMethod]
+    public async Task Removing_library_items_persists_without_deleting_source_and_reimport_works()
+    {
+        var directory = TemporaryDirectory();
+        try
+        {
+            var path = Path.Combine(directory, "wallpaper.jpg");
+            await File.WriteAllTextAsync(path, "fixture");
+            var files = new FakeCatalog();
+            files.Add(path, 1920, 1080);
+            var store = new FakeLibraryStore();
+            var service = new WallpaperLibraryService(store, files);
+            await service.ImportFilesAsync([path]);
+            var original = service.Items.Single().Item;
+
+            Assert.AreEqual(1, await service.RemoveAsync([original.Id]));
+            Assert.IsTrue(File.Exists(path));
+            Assert.AreEqual(0, service.Items.Count);
+            Assert.AreEqual(0, store.Items.Length);
+
+            var reloaded = new WallpaperLibraryService(store, files);
+            await reloaded.LoadAsync();
+            Assert.AreEqual(0, reloaded.Items.Count);
+            Assert.AreEqual(1, (await reloaded.ImportFilesAsync([path])).Added);
+            Assert.AreEqual(1, reloaded.Items.Count);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task Removing_multiple_available_and_unavailable_items_is_safe_and_does_not_call_wallpaper_platform()
+    {
+        var available = Image(@"C:\Images\available.jpg");
+        var unavailable = Image(@"C:\Images\missing.jpg");
+        var retained = Image(@"C:\Images\retained.jpg");
+        var store = new FakeLibraryStore { Items = [available, unavailable, retained] };
+        var files = new FakeCatalog();
+        files.Add(available.Path, available.Width, available.Height);
+        files.Add(retained.Path, retained.Width, retained.Height);
+        var service = new WallpaperLibraryService(store, files);
+        await service.LoadAsync();
+
+        var removed = await service.RemoveAsync([available.Id, unavailable.Id]);
+
+        Assert.AreEqual(2, removed);
+        CollectionAssert.AreEqual(new[] { retained.Id }, service.Items.Select(item => item.Item.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { retained.Id }, store.Items.Select(item => item.Id).ToArray());
+    }
+
+    [TestMethod]
+    public async Task Failed_remove_save_preserves_in_memory_library()
+    {
+        var image = Image(@"C:\Images\keep.jpg");
+        var store = new FakeLibraryStore { Items = [image], FailSave = true };
+        var service = new WallpaperLibraryService(store, new FakeCatalog());
+        await service.LoadAsync();
+
+        await Assert.ThrowsExceptionAsync<WallpaperLibraryException>(() => service.RemoveAsync([image.Id]));
+
+        Assert.AreEqual(image, service.Items.Single().Item);
+    }
+
+    [TestMethod]
     public async Task Apply_targets_persistent_identity_and_saves_only_after_native_readback_confirmation()
     {
         var image = Image(@"C:\Images\selected.jpg");
@@ -116,9 +197,11 @@ public sealed class WallpaperLibraryTests
         var provider = new FakeWallpaperProvider(events) { ConfirmRequestedPath = true };
         var assignments = new FakeAssignmentStore(events);
         var convergence = new FakeConvergence();
-        var service = new WallpaperApplyService(provider, assignments, files, convergence);
+        var snapshot = Snapshot(Entry(DisplayId, enumeration: 42));
+        var displays = new FakeDisplays(snapshot);
+        var service = new WallpaperApplyService(displays, provider, assignments, files, convergence);
 
-        var result = await service.ApplyAsync(DisplayId, image, Snapshot(Entry(DisplayId, enumeration: 42)));
+        var result = await service.ApplyAsync(DisplayId, image, snapshot);
 
         Assert.IsTrue(result.Succeeded, result.Message);
         CollectionAssert.AreEqual(new[] { "apply:42", "inspect", "save" }, events);
@@ -137,9 +220,10 @@ public sealed class WallpaperLibraryTests
         var provider = new FakeWallpaperProvider(events) { ReadbackPath = @"C:\Images\different.jpg" };
         var assignments = new FakeAssignmentStore(events);
         var convergence = new FakeConvergence();
-        var service = new WallpaperApplyService(provider, assignments, files, convergence);
+        var snapshot = Snapshot(Entry(DisplayId));
+        var service = new WallpaperApplyService(new FakeDisplays(snapshot), provider, assignments, files, convergence);
 
-        var result = await service.ApplyAsync(DisplayId, image, Snapshot(Entry(DisplayId)));
+        var result = await service.ApplyAsync(DisplayId, image, snapshot);
 
         Assert.IsFalse(result.Succeeded);
         Assert.AreEqual(1, provider.Writes);
@@ -155,9 +239,10 @@ public sealed class WallpaperLibraryTests
         var files = new FakeCatalog();
         var provider = new FakeWallpaperProvider([]);
         var assignments = new FakeAssignmentStore([]);
-        var service = new WallpaperApplyService(provider, assignments, files);
+        var snapshot = Snapshot(Entry(DisplayId));
+        var service = new WallpaperApplyService(new FakeDisplays(snapshot), provider, assignments, files);
 
-        var result = await service.ApplyAsync(DisplayId, image, Snapshot(Entry(DisplayId)));
+        var result = await service.ApplyAsync(DisplayId, image, snapshot);
 
         Assert.IsFalse(result.Succeeded);
         Assert.AreEqual(0, provider.Writes);
@@ -172,14 +257,54 @@ public sealed class WallpaperLibraryTests
         files.Add(image.Path, image.Width, image.Height);
         var provider = new FakeWallpaperProvider([]);
         var assignments = new FakeAssignmentStore([]);
-        var service = new WallpaperApplyService(provider, assignments, files);
+        var current = Snapshot(Entry(DisplayIdentity.Create(), enumeration: 7));
+        var service = new WallpaperApplyService(new FakeDisplays(current), provider, assignments, files);
 
-        var result = await service.ApplyAsync(DisplayId, image,
-            Snapshot(Entry(DisplayIdentity.Create(), enumeration: 7)));
+        var result = await service.ApplyAsync(DisplayId, image, current);
 
         Assert.IsFalse(result.Succeeded);
         Assert.AreEqual(0, provider.Writes);
         Assert.AreEqual(0, assignments.Saves);
+    }
+
+    [TestMethod]
+    public async Task Manual_apply_uses_fresh_identity_resolution_and_fresh_post_apply_readback()
+    {
+        var image = Image(@"C:\Images\selected.jpg");
+        var files = new FakeCatalog();
+        files.Add(image.Path, image.Width, image.Height);
+        var stale = Snapshot(Entry(DisplayId, enumeration: 1));
+        var beforeApply = Snapshot(Entry(DisplayId, enumeration: 42));
+        var readback = Snapshot(Entry(DisplayId, enumeration: 84));
+        var displays = new FakeDisplays(beforeApply, readback);
+        var provider = new FakeWallpaperProvider([]) { ConfirmRequestedPath = true };
+        var assignments = new FakeAssignmentStore([]);
+        var service = new WallpaperApplyService(displays, provider, assignments, files);
+
+        var result = await service.ApplyAsync(DisplayId, image, stale);
+
+        Assert.IsTrue(result.Succeeded, result.Message);
+        Assert.AreEqual(2, displays.Reads);
+        Assert.AreEqual(42, provider.EnumerationId, "The stale pre-resume endpoint must not be used for mutation.");
+        Assert.AreEqual(DisplayId, assignments.Items.Single().DisplayId);
+    }
+
+    [TestMethod]
+    public async Task Transient_manual_mapping_failure_never_persists_success()
+    {
+        var image = Image(@"C:\Images\selected.jpg");
+        var files = new FakeCatalog();
+        files.Add(image.Path, image.Width, image.Height);
+        var snapshot = Snapshot(Entry(DisplayId));
+        var provider = new FakeWallpaperProvider([]) { TransientApplyFailure = true };
+        var assignments = new FakeAssignmentStore([]);
+        var service = new WallpaperApplyService(new FakeDisplays(snapshot), provider, assignments, files);
+
+        var result = await service.ApplyAsync(DisplayId, image, snapshot);
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(0, assignments.Saves);
+        StringAssert.Contains(result.Message, "temporarily unavailable");
     }
 
     private static WallpaperLibraryItem Image(string path) => new(Guid.NewGuid(), path, Path.GetFileName(path),
@@ -224,10 +349,14 @@ public sealed class WallpaperLibraryTests
     {
         public WallpaperLibraryItem[] Items = [];
         public int Saves;
+        public bool FailSave;
         public Task<IReadOnlyList<WallpaperLibraryItem>> LoadAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<WallpaperLibraryItem>>(Items);
         public Task SaveAsync(IReadOnlyList<WallpaperLibraryItem> items, CancellationToken cancellationToken = default)
-        { Items = items.ToArray(); Saves++; return Task.CompletedTask; }
+        {
+            if (FailSave) throw new WallpaperLibraryException("Fixture save failure.");
+            Items = items.ToArray(); Saves++; return Task.CompletedTask;
+        }
     }
 
     private sealed class FakeWallpaperProvider(List<string> events) : IWallpaperProvider
@@ -237,11 +366,15 @@ public sealed class WallpaperLibraryTests
         public string? RequestedPath;
         public int EnumerationId;
         public int Writes;
+        public bool TransientApplyFailure;
         public bool FileExists(string path) => true;
         public Task ApplyAsync(DisplayEntry display, string path, CancellationToken cancellationToken = default)
         {
             Writes++; EnumerationId = display.Display.EnumerationId; RequestedPath = path;
-            events.Add("apply:" + EnumerationId); return Task.CompletedTask;
+            events.Add("apply:" + EnumerationId);
+            if (TransientApplyFailure)
+                throw new WallpaperTransientException("Wallpaper monitor mapping is temporarily unavailable.");
+            return Task.CompletedTask;
         }
         public Task<WallpaperInspection> InspectAsync(IReadOnlyList<DisplayEntry> displays,
             CancellationToken cancellationToken = default)
@@ -249,7 +382,20 @@ public sealed class WallpaperLibraryTests
             events.Add("inspect");
             var path = ConfirmRequestedPath ? RequestedPath : ReadbackPath;
             return Task.FromResult(new WallpaperInspection(
-                [new(EnumerationId, WallpaperReadState.Image, path, "Fixture mapping")], "Fill", true));
+                [new(displays.Single().Display.EnumerationId, WallpaperReadState.Image, path, "Fixture mapping")], "Fill", true));
+        }
+    }
+
+    private sealed class FakeDisplays(params DisplaySnapshot[] snapshots) : IDisplayProvider
+    {
+        private readonly Queue<DisplaySnapshot> _snapshots = new(snapshots);
+        private DisplaySnapshot _last = snapshots.Last();
+        public int Reads;
+        public Task<DisplaySnapshot> GetDisplaysAsync(CancellationToken cancellationToken = default)
+        {
+            Reads++;
+            if (_snapshots.Count > 0) _last = _snapshots.Dequeue();
+            return Task.FromResult(_last);
         }
     }
 

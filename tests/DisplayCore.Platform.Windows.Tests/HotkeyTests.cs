@@ -47,18 +47,23 @@ public sealed class HotkeyTests
     }
 
     [TestMethod]
-    public async Task Deleted_profile_binding_is_retained_but_not_registered()
+    public async Task Deleted_profile_binding_is_removed_once_and_not_registered()
     {
         var deleted = Guid.NewGuid();
         var registrar = new Registrar();
-        using var service = new HotkeyService(
-            new Store { Items = [new(deleted, HotkeyModifiers.Alt, 0x32)] }, registrar);
+        var store = new Store { Items = [new(deleted, HotkeyModifiers.Alt, 0x32)] };
+        using var service = new HotkeyService(store, registrar);
 
         var result = await service.InitializeAsync([Guid.NewGuid()]);
 
         Assert.IsFalse(result.Succeeded);
         Assert.AreEqual(0, registrar.RegisterCalls);
-        Assert.AreEqual(deleted, service.Bindings.Single().ProfileId);
+        Assert.AreEqual(0, service.Bindings.Count);
+        Assert.AreEqual(0, store.Items.Count);
+        Assert.AreEqual(1, result.Warnings.Count);
+
+        var second = await service.RefreshProfilesAsync([Guid.NewGuid()]);
+        Assert.IsTrue(second.Succeeded);
     }
 
     [TestMethod]

@@ -1,0 +1,196 @@
+using DisplayCore.Core.Displays;
+
+namespace DisplayCore.Application.Presentation;
+
+public sealed class ManualRefreshPresentation(TimeProvider? timeProvider = null)
+{
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+    private DateTimeOffset? _updated;
+    public void Completed(bool manual = true)
+    {
+        if (manual) _updated = _time.GetUtcNow();
+    }
+    public string Text => _updated is not { } updated ? string.Empty
+        : Math.Max(0, (int)(_time.GetUtcNow() - updated).TotalMinutes) switch
+        {
+            0 => "Updated just now",
+            1 => "Updated 1 min ago",
+            var minutes => $"Updated {minutes} mins ago"
+        };
+}
+
+public static class RefreshPresentation
+{
+    public static readonly TimeSpan RotationDuration = TimeSpan.FromMilliseconds(760);
+    public const double ReducedMotionBusyOpacity = .55;
+    public static bool UsesRotation(bool animationsEnabled) => animationsEnabled;
+
+    public static TimeSpan RemainingToRotationBoundary(TimeSpan elapsed)
+    {
+        if (elapsed <= TimeSpan.Zero) return RotationDuration;
+        var remainder = elapsed.Ticks % RotationDuration.Ticks;
+        return remainder == 0 ? TimeSpan.Zero : TimeSpan.FromTicks(RotationDuration.Ticks - remainder);
+    }
+}
+
+public static class TransientToastPresentation
+{
+    public static readonly TimeSpan FadeInDuration = TimeSpan.FromMilliseconds(180);
+    public static readonly TimeSpan HoldDuration = TimeSpan.FromMilliseconds(3220);
+    public static readonly TimeSpan FadeOutDuration = TimeSpan.FromMilliseconds(600);
+    public static readonly TimeSpan TotalDuration = FadeInDuration + HoldDuration + FadeOutDuration;
+
+    public static string Message(string title, string? detail) =>
+        string.IsNullOrWhiteSpace(detail) ? title : $"{title} — {detail}";
+}
+
+public sealed class RefreshInteractionState
+{
+    public bool IsRefreshing { get; private set; }
+    public bool TryBegin()
+    {
+        if (IsRefreshing) return false;
+        IsRefreshing = true;
+        return true;
+    }
+    public void End() => IsRefreshing = false;
+}
+public static class DashboardPresentation
+{
+    public static string ActiveCount(int count) => $"{count} Active {(count == 1 ? "Display" : "Displays")}";
+    public static IEnumerable<ProfileListPresentation> OrderedProfiles(IEnumerable<ProfileListPresentation> profiles) =>
+        profiles.OrderByDescending(p => p.MatchesCurrent).ThenBy(p => p.Preview.Profile.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(p => p.Preview.Profile.Id);
+}
+
+public static class DrawerPresentation
+{
+    public const double OverlayBreakpoint = 700;
+    public static bool UsesOverlay(double availableWidth) => availableWidth < OverlayBreakpoint;
+}
+
+public static class ContextPanelPresentation
+{
+    public const double DashboardOverlayBreakpoint = 900;
+    public const double WallpaperOverlayBreakpoint = 1000;
+
+    public static bool DashboardUsesOverlay(double availableWidth) =>
+        availableWidth < DashboardOverlayBreakpoint;
+
+    public static double DashboardWidth(double availableWidth) =>
+        Math.Min(440, Math.Max(400, availableWidth * .38));
+
+    public static bool WallpaperUsesOverlay(double availableWidth) =>
+        availableWidth < WallpaperOverlayBreakpoint;
+
+    public static double WallpaperWidth(double availableWidth) =>
+        Math.Min(400, Math.Max(300, availableWidth * .33));
+}
+
+public static class TopologyViewportPresentation
+{
+    public const double MinimumHeight = 280;
+    public const double MaximumHeight = 520;
+    public const double MaximumCompositionWidth = 1040;
+    private const double HorizontalInset = 16;
+    private const double CaptionAllowance = 58;
+
+    public static double HeightForWidth(double availableWidth, double topologyWidth, double topologyHeight)
+    {
+        if (!double.IsFinite(availableWidth) || availableWidth <= 0
+            || !double.IsFinite(topologyWidth) || topologyWidth <= 0
+            || !double.IsFinite(topologyHeight) || topologyHeight <= 0)
+            return MinimumHeight;
+
+        var compositionWidth = Math.Min(MaximumCompositionWidth,
+            Math.Max(1, availableWidth - HorizontalInset));
+        return Math.Clamp(compositionWidth * topologyHeight / topologyWidth + CaptionAllowance,
+            MinimumHeight, MaximumHeight);
+    }
+}
+
+public readonly record struct WallpaperGalleryLayout(int Columns, double ItemWidth)
+{
+    public const double TargetItemWidth = 230;
+    public const double GapAllowance = 12;
+
+    public static WallpaperGalleryLayout Measure(double availableWidth)
+    {
+        if (!double.IsFinite(availableWidth) || availableWidth <= 0) return new(3, TargetItemWidth);
+        var columns = Math.Clamp((int)Math.Floor((availableWidth + GapAllowance) / TargetItemWidth), 2, 5);
+        return new(columns, Math.Max(160, availableWidth / columns));
+    }
+}
+
+public static class ProfilePreviewPresentation
+{
+    public const double DashboardMinimumWidth = 148;
+    public const double DashboardMaximumWidth = 180;
+    public const double DashboardHeight = 94;
+    public const double ProfilesMinimumWidth = 250;
+    public const double ProfilesMaximumWidth = 420;
+    public const double ProfilesHeight = 150;
+
+    public static double DashboardWidth(double availableWidth) =>
+        ResponsiveWidth(availableWidth, .48, DashboardMinimumWidth, DashboardMaximumWidth);
+
+    public static double ProfilesWidth(double availableWidth) =>
+        ResponsiveWidth(availableWidth, .4, ProfilesMinimumWidth, ProfilesMaximumWidth);
+
+    public static int DecodePixelWidth(int requestedWidth) => requestedWidth switch
+    {
+        <= 256 => 256,
+        <= 512 => 512,
+        <= 1024 => 1024,
+        _ => requestedWidth
+    };
+
+    private static double ResponsiveWidth(double availableWidth, double share, double minimum, double maximum) =>
+        !double.IsFinite(availableWidth) || availableWidth <= 0
+            ? maximum
+            : Math.Clamp(availableWidth * share, minimum, maximum);
+}
+
+public static class ScrollRouting
+{
+    public static bool TryGetTargetOffset(
+        double currentOffset,
+        double scrollableHeight,
+        int wheelDelta,
+        out double targetOffset)
+    {
+        targetOffset = currentOffset;
+        if (!double.IsFinite(currentOffset) || !double.IsFinite(scrollableHeight)
+            || scrollableHeight <= 0 || wheelDelta == 0)
+            return false;
+
+        targetOffset = Math.Clamp(currentOffset - wheelDelta, 0, scrollableHeight);
+        return Math.Abs(targetOffset - currentOffset) > .01;
+    }
+
+    public static TNode? FindNearest<TNode>(
+        TNode? start,
+        Func<TNode, TNode?> parent,
+        Func<TNode, bool> isScrollableOwner)
+        where TNode : class
+    {
+        ArgumentNullException.ThrowIfNull(parent);
+        ArgumentNullException.ThrowIfNull(isScrollableOwner);
+        for (var current = start; current is not null; current = parent(current))
+            if (isScrollableOwner(current)) return current;
+        return null;
+    }
+}
+
+public sealed class ProfileCreationState
+{
+    private readonly HashSet<DisplayIdentity> _selected = [];
+    public bool IsOpen { get; private set; }
+    public string Name { get; set; } = string.Empty;
+    public IReadOnlySet<DisplayIdentity> Selected => _selected;
+    public void Open(IEnumerable<DisplayIdentity> active)
+    { _selected.Clear(); _selected.UnionWith(active); Name = string.Empty; IsOpen = true; }
+    public void Select(DisplayIdentity id, bool enabled)
+    { if (enabled) _selected.Add(id); else _selected.Remove(id); }
+    public void Close() { IsOpen = false; _selected.Clear(); Name = string.Empty; }
+}

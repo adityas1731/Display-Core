@@ -25,4 +25,9 @@
     <ProjectReference Include="..\DisplayCore.Platform.Windows\DisplayCore.Platform.Windows.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="Assets\Fonts\Geist-Variable.ttf" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Fonts\OFL.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

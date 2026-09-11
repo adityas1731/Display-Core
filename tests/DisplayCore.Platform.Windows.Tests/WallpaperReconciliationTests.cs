@@ -35,18 +35,28 @@ public sealed class WallpaperReconciliationTests
         public Dictionary<DisplayIdentity, string?> Paths = new() { [A] = @"C:\a.jpg", [B] = @"C:\b.jpg", [C] = @"C:\c.jpg" };
         public HashSet<string> Missing = [];
         public int Writes;
-        public bool QueryFails, WriteFails, DelayApply, Unmapped, CanManage = true;
+        public bool QueryFails, WriteFails, DelayApply, Unmapped, Transient, CanManage = true;
+        public int TransientWriteFailures;
         public bool FileExists(string path) => !Missing.Contains(path);
         public Task<WallpaperInspection> InspectAsync(IReadOnlyList<DisplayEntry> displays, CancellationToken cancellationToken = default)
         {
             if (QueryFails) throw new WallpaperException("Query failure");
             return Task.FromResult(new WallpaperInspection(displays.Select(e => new WallpaperObservation(e.Display.EnumerationId,
-                Unmapped ? WallpaperReadState.Unmapped : Paths[e.Identity!.Id!.Value] is null ? WallpaperReadState.NoImage : WallpaperReadState.Image,
-                Paths[e.Identity!.Id!.Value], "Fixture device relationship")).ToArray(), "Fill", CanManage));
+                Transient ? WallpaperReadState.Transient
+                    : Unmapped ? WallpaperReadState.Unmapped
+                    : Paths[e.Identity!.Id!.Value] is null ? WallpaperReadState.NoImage : WallpaperReadState.Image,
+                Transient ? null : Paths[e.Identity!.Id!.Value],
+                Transient ? "Transient native monitor enumeration" : "Fixture device relationship",
+                Transient ? "Wallpaper monitor mapping is temporarily unavailable." : null)).ToArray(), "Fill", CanManage));
         }
         public Task ApplyAsync(DisplayEntry display, string path, CancellationToken cancellationToken = default)
         {
             Writes++;
+            if (TransientWriteFailures > 0)
+            {
+                TransientWriteFailures--;
+                throw new WallpaperTransientException("Wallpaper monitor mapping is temporarily unavailable.");
+            }
             if (WriteFails) throw new WallpaperException("Write failure");
             if (!DelayApply) Paths[display.Identity!.Id!.Value] = path;
             return Task.CompletedTask;
@@ -131,6 +141,67 @@ public sealed class WallpaperReconciliationTests
         r.Displays.Entries = [Entry(A) with { ConnectionEvidence = new(DisplayConnection.DisplayPort, "new-path", "new-adapter", "new-luid", "DISPLAY42", 23, 99, 1) }];
         r.Provider.Paths[A] = @"C:\wrong.jpg"; await r.Tick(); await r.Tick(); await r.Tick();
         Assert.AreEqual(@"C:\a.jpg", r.Provider.Paths[A]); Assert.AreEqual(1, r.Provider.Writes);
+    }
+
+    [TestMethod]
+    public async Task Resume_transient_mapping_is_retried_then_persisted_mismatch_is_restored()
+    {
+        var r = new Rig();
+        await r.Capture();
+        r.Provider.Paths[A] = @"C:\old-windows.jpg";
+        r.Provider.Transient = true;
+        r.Engine.BeginConnectionTransition();
+
+        var transient = await r.Tick(0);
+
+        Assert.AreEqual(WallpaperRestoreState.Pending, transient.Displays[0].Wallpaper!.RestoreState);
+        Assert.IsNull(transient.Displays[0].Wallpaper!.Warning,
+            "Transient retries must not immediately create a user-facing error.");
+        Assert.AreEqual(0, r.Provider.Writes);
+
+        r.Provider.Transient = false;
+        await r.Tick(1);
+
+        Assert.AreEqual(@"C:\a.jpg", r.Provider.Paths[A]);
+        Assert.AreEqual(1, r.Provider.Writes);
+        Assert.AreEqual(@"C:\a.jpg", r.Store.Items.Single().Path,
+            "The transient Windows wallpaper must never replace persisted intent.");
+    }
+
+    [TestMethod]
+    public async Task Final_bounded_attempt_exposes_one_structured_transient_warning()
+    {
+        var r = new Rig();
+        await r.Capture();
+        r.Provider.Transient = true;
+        r.Engine.BeginConnectionTransition();
+        Assert.AreEqual(0, (await r.Tick(0)).Warnings.Count);
+
+        r.Engine.ExposeTransientWarnings();
+        var exhausted = await r.Tick(1);
+
+        Assert.AreEqual(WallpaperRestoreState.Pending, exhausted.Displays[0].Wallpaper!.RestoreState);
+        Assert.AreEqual(1, exhausted.Warnings.Count(warning =>
+            warning.Contains("temporarily unavailable", StringComparison.OrdinalIgnoreCase)));
+        Assert.AreEqual(0, r.Provider.Writes);
+    }
+
+    [TestMethod]
+    public async Task Transient_mapping_race_does_not_consume_restore_attempt_or_block_later_recovery()
+    {
+        var r = new Rig();
+        await r.Capture();
+        r.Engine = new(r.Displays, r.Provider, r.Store, r.Time, r.Decisions);
+        r.Provider.Paths[A] = @"C:\wrong.jpg";
+        r.Provider.TransientWriteFailures = 1;
+
+        var first = await r.Tick();
+        var recovered = await r.Tick();
+
+        Assert.AreEqual(WallpaperRestoreState.Pending, first.Displays[0].Wallpaper!.RestoreState);
+        Assert.AreEqual(WallpaperRestoreState.Pending, recovered.Displays[0].Wallpaper!.RestoreState);
+        Assert.AreEqual(@"C:\a.jpg", r.Provider.Paths[A]);
+        Assert.AreEqual(2, r.Provider.Writes);
     }
 
     [TestMethod]
