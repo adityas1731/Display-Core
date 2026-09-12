@@ -11,8 +11,8 @@
             <SolidColorBrush x:Key="DisplayCoreSurfaceHoverBrush" Color="#FFE4E0D8" />
             <SolidColorBrush x:Key="DisplayCoreBorderBrush" Color="#FFD5D1C8" />
             <SolidColorBrush x:Key="DisplayCoreTextPrimaryBrush" Color="#FF242321" />
-            <SolidColorBrush x:Key="DisplayCoreTextSecondaryBrush" Color="#FF66635D" />
-            <SolidColorBrush x:Key="DisplayCoreTextTertiaryBrush" Color="#FF7D7971" />
+            <SolidColorBrush x:Key="DisplayCoreTextSecondaryBrush" Color="#FF56534E" />
+            <SolidColorBrush x:Key="DisplayCoreTextTertiaryBrush" Color="#FF6F6B64" />
             <SolidColorBrush x:Key="DisplayCoreAccentBrush" Color="#FF59469B" />
             <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF59469B" />
             <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E659469B" />
@@ -27,7 +27,22 @@
             <SolidColorBrush x:Key="DisplayCoreSegmentSelectedBrush" Color="#FFF1E4C3" />
             <SolidColorBrush x:Key="DisplayCoreSegmentSelectedTextBrush" Color="#FF29251C" />
             <SolidColorBrush x:Key="DisplayCoreDangerBrush" Color="#FFB42318" />
+            <SolidColorBrush x:Key="DisplayCoreWarningSoftBrush" Color="#FFFFF3D6" />
+            <SolidColorBrush x:Key="DisplayCoreWarningBorderBrush" Color="#FFE2C26B" />
+            <SolidColorBrush x:Key="DisplayCoreWarningTextBrush" Color="#FF6B5315" />
             <SolidColorBrush x:Key="DisplayCoreRunningStatusBrush" Color="#FF66806D" />
+            <SolidColorBrush x:Key="ScrollBarThumbFill" Color="#995F5C56" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillPointerOver" Color="#D15F5C56" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillPressed" Color="#FF59469B" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillDisabled" Color="#4D5F5C56" />
+            <SolidColorBrush x:Key="ScrollBarPanningThumbBackground" Color="#995F5C56" />
+            <SolidColorBrush x:Key="ScrollBarThumbBackground" Color="#D15F5C56" />
+            <SolidColorBrush x:Key="ScrollBarTrackFill" Color="#10242321" />
+            <SolidColorBrush x:Key="ScrollBarTrackFillPointerOver" Color="#20242321" />
+            <SolidColorBrush x:Key="ScrollBarTrackFillDisabled" Color="#08242321" />
+            <SolidColorBrush x:Key="ScrollBarTrackStroke" Color="#18D5D1C8" />
+            <SolidColorBrush x:Key="ScrollBarTrackStrokePointerOver" Color="#40D5D1C8" />
+            <SolidColorBrush x:Key="ScrollBarTrackStrokeDisabled" Color="Transparent" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
             <SolidColorBrush x:Key="DisplayCoreWindowBackgroundBrush" Color="#FF181817" />
@@ -37,8 +52,8 @@
             <SolidColorBrush x:Key="DisplayCoreSurfaceHoverBrush" Color="#FF373630" />
             <SolidColorBrush x:Key="DisplayCoreBorderBrush" Color="#FF45433C" />
             <SolidColorBrush x:Key="DisplayCoreTextPrimaryBrush" Color="#FFF2EFE7" />
-            <SolidColorBrush x:Key="DisplayCoreTextSecondaryBrush" Color="#FFC0BBB0" />
-            <SolidColorBrush x:Key="DisplayCoreTextTertiaryBrush" Color="#FF9B968B" />
+            <SolidColorBrush x:Key="DisplayCoreTextSecondaryBrush" Color="#FFD3CDC1" />
+            <SolidColorBrush x:Key="DisplayCoreTextTertiaryBrush" Color="#FFB2ACA1" />
             <SolidColorBrush x:Key="DisplayCoreAccentBrush" Color="#FFB5A5EB" />
             <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF7562B7" />
             <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E67562B7" />
@@ -53,7 +68,22 @@
             <SolidColorBrush x:Key="DisplayCoreSegmentSelectedBrush" Color="#FFEDE1C4" />
             <SolidColorBrush x:Key="DisplayCoreSegmentSelectedTextBrush" Color="#FF29251C" />
             <SolidColorBrush x:Key="DisplayCoreDangerBrush" Color="#FFFFB4AB" />
+            <SolidColorBrush x:Key="DisplayCoreWarningSoftBrush" Color="#FF3B3422" />
+            <SolidColorBrush x:Key="DisplayCoreWarningBorderBrush" Color="#FF76683B" />
+            <SolidColorBrush x:Key="DisplayCoreWarningTextBrush" Color="#FFF1D58A" />
             <SolidColorBrush x:Key="DisplayCoreRunningStatusBrush" Color="#FF789681" />
+            <SolidColorBrush x:Key="ScrollBarThumbFill" Color="#99C9C3B8" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillPointerOver" Color="#D1E6E0D5" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillPressed" Color="#FFB5A5EB" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillDisabled" Color="#4DC9C3B8" />
+            <SolidColorBrush x:Key="ScrollBarPanningThumbBackground" Color="#99C9C3B8" />
+            <SolidColorBrush x:Key="ScrollBarThumbBackground" Color="#D1E6E0D5" />
+            <SolidColorBrush x:Key="ScrollBarTrackFill" Color="#14F2EFE7" />
+            <SolidColorBrush x:Key="ScrollBarTrackFillPointerOver" Color="#28F2EFE7" />
+            <SolidColorBrush x:Key="ScrollBarTrackFillDisabled" Color="#0AF2EFE7" />
+            <SolidColorBrush x:Key="ScrollBarTrackStroke" Color="#2045433C" />
+            <SolidColorBrush x:Key="ScrollBarTrackStrokePointerOver" Color="#6645433C" />
+            <SolidColorBrush x:Key="ScrollBarTrackStrokeDisabled" Color="Transparent" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Default">
             <SolidColorBrush x:Key="DisplayCoreWindowBackgroundBrush" Color="#FFF8F5F1" />
@@ -63,8 +93,8 @@
             <SolidColorBrush x:Key="DisplayCoreSurfaceHoverBrush" Color="#FFEAE5E1" />
             <SolidColorBrush x:Key="DisplayCoreBorderBrush" Color="#FFD9D2DC" />
             <SolidColorBrush x:Key="DisplayCoreTextPrimaryBrush" Color="#FF28252C" />
-            <SolidColorBrush x:Key="DisplayCoreTextSecondaryBrush" Color="#FF67616E" />
-            <SolidColorBrush x:Key="DisplayCoreTextTertiaryBrush" Color="#FF827B89" />
+            <SolidColorBrush x:Key="DisplayCoreTextSecondaryBrush" Color="#FF59535F" />
+            <SolidColorBrush x:Key="DisplayCoreTextTertiaryBrush" Color="#FF746D7A" />
             <SolidColorBrush x:Key="DisplayCoreAccentBrush" Color="#FF6852C8" />
             <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF6852C8" />
             <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E66852C8" />
@@ -76,10 +106,25 @@
             <SolidColorBrush x:Key="DisplayCoreDisplaySelectedBrush" Color="#FFE9E3F8" />
             <SolidColorBrush x:Key="DisplayCoreBadgeBrush" Color="#FFE4DEF4" />
             <SolidColorBrush x:Key="DisplayCoreDangerBrush" Color="#FFB42318" />
+            <SolidColorBrush x:Key="DisplayCoreWarningSoftBrush" Color="#FFFFF3D6" />
+            <SolidColorBrush x:Key="DisplayCoreWarningBorderBrush" Color="#FFE2C26B" />
+            <SolidColorBrush x:Key="DisplayCoreWarningTextBrush" Color="#FF6B5315" />
             <SolidColorBrush x:Key="DisplayCoreRunningStatusBrush" Color="#FF66806D" />
             <SolidColorBrush x:Key="DisplayCoreSegmentTrackBrush" Color="#FFE4E0D8" />
             <SolidColorBrush x:Key="DisplayCoreSegmentSelectedBrush" Color="#FFF1E4C3" />
             <SolidColorBrush x:Key="DisplayCoreSegmentSelectedTextBrush" Color="#FF29251C" />
+            <SolidColorBrush x:Key="ScrollBarThumbFill" Color="#99635D69" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillPointerOver" Color="#D1635D69" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillPressed" Color="#FF6852C8" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillDisabled" Color="#4D635D69" />
+            <SolidColorBrush x:Key="ScrollBarPanningThumbBackground" Color="#99635D69" />
+            <SolidColorBrush x:Key="ScrollBarThumbBackground" Color="#D1635D69" />
+            <SolidColorBrush x:Key="ScrollBarTrackFill" Color="#1028252C" />
+            <SolidColorBrush x:Key="ScrollBarTrackFillPointerOver" Color="#2028252C" />
+            <SolidColorBrush x:Key="ScrollBarTrackFillDisabled" Color="#0828252C" />
+            <SolidColorBrush x:Key="ScrollBarTrackStroke" Color="#18D9D2DC" />
+            <SolidColorBrush x:Key="ScrollBarTrackStrokePointerOver" Color="#40D9D2DC" />
+            <SolidColorBrush x:Key="ScrollBarTrackStrokeDisabled" Color="Transparent" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
             <SolidColorBrush x:Key="DisplayCoreWindowBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
@@ -102,47 +147,83 @@
             <SolidColorBrush x:Key="DisplayCoreDisplaySelectedBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="DisplayCoreBadgeBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="DisplayCoreDangerBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="DisplayCoreWarningSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="DisplayCoreWarningBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="DisplayCoreWarningTextBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="DisplayCoreRunningStatusBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="DisplayCoreSegmentTrackBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="DisplayCoreSegmentSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="DisplayCoreSegmentSelectedTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ScrollBarThumbFill" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillPressed" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillDisabled" Color="{ThemeResource SystemColorGrayTextColor}" />
+            <SolidColorBrush x:Key="ScrollBarPanningThumbBackground" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ScrollBarThumbBackground" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ScrollBarTrackFill" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="ScrollBarTrackFillPointerOver" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="ScrollBarTrackFillDisabled" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="ScrollBarTrackStroke" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ScrollBarTrackStrokePointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ScrollBarTrackStrokeDisabled" Color="{ThemeResource SystemColorGrayTextColor}" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 
+    <SolidColorBrush x:Key="DisplayCoreTitleBarBackgroundBrush" Color="#FF1E1E1C" />
+    <SolidColorBrush x:Key="DisplayCoreTitleBarHoverBrush" Color="#FF2D2D29" />
+    <SolidColorBrush x:Key="DisplayCoreTitleBarPressedBrush" Color="#FF393833" />
+    <SolidColorBrush x:Key="DisplayCoreTitleBarForegroundBrush" Color="#FFF2EFE7" />
+
     <FontFamily x:Key="DisplayCoreFontFamily">ms-appx:///Assets/Fonts/Geist-Variable.ttf#Geist</FontFamily>
+    <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/Geist-Variable.ttf#Geist</FontFamily>
+    <x:Double x:Key="ScrollBarSize">16</x:Double>
+    <x:Double x:Key="ScrollBarVerticalThumbMinWidth">10</x:Double>
+    <x:Double x:Key="ScrollBarVerticalThumbMinHeight">42</x:Double>
+    <CornerRadius x:Key="ScrollBarCornerRadius">8</CornerRadius>
 
     <Style x:Key="DisplayCorePageTitleTextStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
-        <Setter Property="FontSize" Value="28" />
+        <Setter Property="FontSize" Value="30" />
         <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="LineHeight" Value="38" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
     </Style>
     <Style x:Key="DisplayCoreSectionTitleTextStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
-        <Setter Property="FontSize" Value="18" />
+        <Setter Property="FontSize" Value="20" />
         <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="LineHeight" Value="28" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
     </Style>
     <Style x:Key="DisplayCoreBodyTextStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
-        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontSize" Value="15" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="LineHeight" Value="22" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextSecondaryBrush}" />
     </Style>
     <Style x:Key="DisplayCoreBodyStrongTextStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
         <Setter Property="FontSize" Value="15" />
-        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="LineHeight" Value="22" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
+    </Style>
+    <Style x:Key="DisplayCoreProfileNameTextStyle" TargetType="TextBlock" BasedOn="{StaticResource DisplayCoreBodyStrongTextStyle}">
+        <Setter Property="FontSize" Value="16" />
     </Style>
     <Style x:Key="DisplayCoreMetadataTextStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
-        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="LineHeight" Value="18" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextTertiaryBrush}" />
     </Style>
     <Style x:Key="DisplayCoreMetadataLabelStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
-        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontSize" Value="13" />
         <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="LineHeight" Value="18" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextTertiaryBrush}" />
     </Style>
     <Style x:Key="DisplayCoreToastTextStyle" TargetType="TextBlock">
@@ -157,6 +238,15 @@
         <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style x:Key="DisplayCoreScrollViewerStyle" TargetType="ScrollViewer">
+        <Setter Property="HorizontalScrollMode" Value="Disabled" />
+        <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+        <Setter Property="VerticalScrollMode" Value="Enabled" />
+        <Setter Property="VerticalScrollBarVisibility" Value="Visible" />
+        <Setter Property="IsVerticalRailEnabled" Value="True" />
+        <Setter Property="IsVerticalScrollChainingEnabled" Value="True" />
+        <Setter Property="ZoomMode" Value="Disabled" />
     </Style>
     <Style x:Key="DisplayCoreTopologyFrameStyle" TargetType="Border" BasedOn="{StaticResource DisplayCoreSurfaceStyle}">
         <Setter Property="Padding" Value="14" />
@@ -173,14 +263,158 @@
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="10,6" />
     </Style>
+    <Style x:Key="DisplayCoreSecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="7" />
+        <Setter Property="Padding" Value="12,6" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Root" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Root.Background" Value="{ThemeResource DisplayCoreSurfaceHoverBrush}" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Root.Opacity" Value=".72" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value=".42" /></VisualState.Setters></VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          Foreground="{TemplateBinding Foreground}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="DisplayCoreHotkeyCaptureButtonStyle" TargetType="Button"
+           BasedOn="{StaticResource DisplayCoreSecondaryButtonStyle}">
+        <Setter Property="MinHeight" Value="44" />
+        <Setter Property="Padding" Value="12,8" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+    </Style>
+    <Style x:Key="DisplayCoreProfileHotkeyExpanderStyle" TargetType="Expander">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
+        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style x:Key="DisplayCoreKeycapStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="Padding" Value="7,1" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style x:Key="DisplayCoreIssuePillStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreWarningSoftBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreWarningBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="7" />
+        <Setter Property="Padding" Value="7,2" />
+    </Style>
+    <Style x:Key="DisplayCoreIssueTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreWarningTextBrush}" />
+    </Style>
+    <Style x:Key="DisplayCoreWallpaperTileButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Root" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Root.Background" Value="{ThemeResource DisplayCoreSurfaceHoverBrush}" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Root.Opacity" Value=".78" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value=".42" /></VisualState.Setters></VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="DisplayCoreWallpaperTileSelectedButtonStyle" TargetType="Button"
+           BasedOn="{StaticResource DisplayCoreWallpaperTileButtonStyle}">
+        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreAccentBorderBrush}" />
+        <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <Style x:Key="DisplayCoreWallpaperSelectionButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextSecondaryBrush}" />
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Root" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Root.BorderBrush" Value="{ThemeResource DisplayCoreAccentBorderBrush}" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Root.Opacity" Value=".72" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value=".42" /></VisualState.Setters></VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          Foreground="{TemplateBinding Foreground}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="DisplayCoreWallpaperSelectionCheckedButtonStyle" TargetType="Button" BasedOn="{StaticResource DisplayCoreWallpaperSelectionButtonStyle}">
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreAccentBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreAccentBorderBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreSegmentSelectedTextBrush}" />
+    </Style>
     <Style x:Key="DisplayCoreDangerButtonStyle" TargetType="Button" BasedOn="{StaticResource DisplayCoreQuietButtonStyle}">
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreDangerBrush}" />
+    </Style>
+    <Style x:Key="DisplayCoreWarningButtonStyle" TargetType="Button" BasedOn="{StaticResource DisplayCoreQuietButtonStyle}">
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreWarningTextBrush}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style x:Key="DisplayCoreIconActionButtonStyle" TargetType="Button">
         <Setter Property="MinWidth" Value="36" />
         <Setter Property="MinHeight" Value="36" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="UseSystemFocusVisuals" Value="True" />
         <Setter Property="Template">
@@ -198,6 +432,30 @@
                         <ContentPresenter Content="{TemplateBinding Content}"
                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="DisplayCoreDangerIconActionButtonStyle" TargetType="Button"
+           BasedOn="{StaticResource DisplayCoreIconActionButtonStyle}">
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreDangerBrush}" />
+    </Style>
+    <Style x:Key="DisplayCoreThemeToggleStyle" TargetType="ToggleButton">
+        <Setter Property="Width" Value="48" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="MinWidth" Value="48" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Grid Background="Transparent">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

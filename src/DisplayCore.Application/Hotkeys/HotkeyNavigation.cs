@@ -4,6 +4,12 @@ namespace DisplayCore.Application.Hotkeys;
 
 public static class HotkeyNavigation
 {
+    public static IReadOnlyList<ProfileHotkeyBinding> ApplyBindingsForProfile(
+        IEnumerable<ProfileHotkeyBinding> bindings, Guid profileId) => bindings
+        .Where(binding => binding.Action == HotkeyAction.ApplyProfile && binding.ProfileId == profileId)
+        .OrderBy(binding => binding.Id)
+        .ToArray();
+
     public static Guid? Step(IEnumerable<DisplayProfile> profiles, Guid? current, int direction)
     {
         var ordered = profiles.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id).ToArray();
@@ -17,6 +23,42 @@ public static class HotkeyNavigation
         HotkeyAction.ApplyProfile => "Apply Profile", HotkeyAction.NextProfile => "Next Profile",
         HotkeyAction.PreviousProfile => "Previous Profile", HotkeyAction.OpenDisplayCore => "Open DisplayCore",
         HotkeyAction.OpenWallpapers => "Open Wallpapers", _ => "Unavailable"
+    };
+
+    public static bool IsGlobalAction(HotkeyAction action) => action != HotkeyAction.ApplyProfile;
+
+    public static string CaptureText(ProfileHotkeyBinding? binding) =>
+        binding is null ? "Press a shortcut" : Gesture(binding);
+    public static string EditorActionLabel(ProfileHotkeyBinding? binding) =>
+        binding is null ? "Set" : "Change";
+    public static bool HasShortcut(ProfileHotkeyBinding? binding) => binding is not null;
+    public static string AvailabilityTitle(HotkeyAvailability availability) => availability.Kind switch
+    {
+        HotkeyAvailabilityKind.InternalConflict => "Shortcut already assigned",
+        HotkeyAvailabilityKind.ExternalConflict => "Shortcut unavailable",
+        HotkeyAvailabilityKind.InvalidShortcut => "Shortcut isn't valid",
+        HotkeyAvailabilityKind.RegistrationFailure => "Shortcut wasn't registered",
+        _ => string.Empty
+    };
+    public static bool CanReplace(HotkeyAvailability availability) =>
+        availability.Kind == HotkeyAvailabilityKind.InternalConflict
+        && availability.OwningBindingId is not null;
+    public static bool CanRetry(HotkeyAvailability availability) => availability.Kind is
+        HotkeyAvailabilityKind.ExternalConflict or HotkeyAvailabilityKind.RegistrationFailure;
+
+    public static string AvailabilityMessage(ProfileHotkeyBinding binding,
+        HotkeyAvailability availability, Func<Guid, string?> profileName) => availability.Kind switch
+    {
+        HotkeyAvailabilityKind.InternalConflict when availability.OwningAction == HotkeyAction.ApplyProfile
+            && availability.OwningProfileId is { } profileId =>
+            $"{Gesture(binding)} is currently used by “{profileName(profileId) ?? "another profile"}”.",
+        HotkeyAvailabilityKind.InternalConflict =>
+            $"{Gesture(binding)} is currently used by another DisplayCore action.",
+        HotkeyAvailabilityKind.ExternalConflict =>
+            $"{Gesture(binding)} is already registered by another application or Windows.",
+        HotkeyAvailabilityKind.InvalidShortcut => "Use at least one modifier with a supported key.",
+        HotkeyAvailabilityKind.RegistrationFailure => "Windows couldn't register this shortcut. Try again.",
+        _ => string.Empty
     };
     public static string Gesture(ProfileHotkeyBinding binding)
     {

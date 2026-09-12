@@ -34,6 +34,96 @@ public static class AppearancePresentation
     public static AppearancePreference Parse(string? value) =>
         Enum.TryParse<AppearancePreference>(value, ignoreCase: true, out var parsed)
         && Enum.IsDefined(parsed) ? parsed : AppearancePreference.System;
+
+    public static bool ResolveEffectiveLight(AppearancePreference preference, bool systemIsLight) => preference switch
+    {
+        AppearancePreference.Light => true,
+        AppearancePreference.Dark => false,
+        _ => systemIsLight
+    };
+
+    public static AppearancePreference FromQuickToggle(bool light) =>
+        light ? AppearancePreference.Light : AppearancePreference.Dark;
+}
+
+public enum ThemeToggleInteraction { Normal, Hover, Pressed }
+
+public readonly record struct ThemeToggleVisualState(
+    double DiskX,
+    double MaskWidth,
+    double MaskHeight,
+    double MaskY,
+    double MaskRadius,
+    uint TrackColor,
+    uint DiskColor);
+
+public static class ThemeTogglePresentation
+{
+    public const double TrackWidth = 48;
+    public const double TrackHeight = 28;
+    public const double TrackRadius = 14;
+    public const double DiskSize = 20;
+    public const double DiskY = 4;
+    public const double DarkDiskX = 4;
+    public const double LightDiskX = 24;
+    public const double DiskTravel = 20;
+    public const double MaskRight = 2;
+    public const double MaskDarkSize = 32;
+    public const double MaskLightSize = 1;
+    public const double MaskDarkX = TrackWidth - MaskRight - MaskDarkSize;
+    public const double MaskLightX = TrackWidth - MaskRight - MaskLightSize;
+    public const double MaskRightEdge = TrackWidth - MaskRight;
+    public static readonly TimeSpan Duration = TimeSpan.FromMilliseconds(200);
+
+    public static ThemeToggleVisualState State(bool light,
+        ThemeToggleInteraction interaction = ThemeToggleInteraction.Normal) => light
+        ? new(LightDiskX, MaskLightSize, MaskLightSize, 14, .5,
+            TrackColor(true, interaction), 0xffdce0e3)
+        : new(DarkDiskX, MaskDarkSize, MaskDarkSize, -2, 16,
+            TrackColor(false, interaction), 0xff2d2f31);
+
+    public static uint TrackColor(bool light, ThemeToggleInteraction interaction) =>
+        (light, interaction) switch
+        {
+            (true, ThemeToggleInteraction.Hover) => 0xff2d2f31,
+            (true, ThemeToggleInteraction.Pressed) => 0xff141516,
+            (true, _) => 0xff404346,
+            (false, ThemeToggleInteraction.Hover) => 0xfffcfefe,
+            (false, ThemeToggleInteraction.Pressed) => 0xffcdd1d5,
+            _ => 0xffdce0e3
+        };
+
+    public static double EaseInOut(double progress)
+    {
+        var x = Math.Clamp(progress, 0, 1);
+        var lower = 0d;
+        var upper = 1d;
+        var parameter = x;
+        for (var iteration = 0; iteration < 16; iteration++)
+        {
+            var estimatedX = Cubic(parameter, .42, .58);
+            if (Math.Abs(estimatedX - x) < .000001) break;
+            if (estimatedX < x) lower = parameter;
+            else upper = parameter;
+            parameter = (lower + upper) / 2;
+        }
+        return Cubic(parameter, 0, 1);
+    }
+
+    private static double Cubic(double parameter, double firstControl, double secondControl)
+    {
+        var inverse = 1 - parameter;
+        return 3 * inverse * inverse * parameter * firstControl
+            + 3 * inverse * parameter * parameter * secondControl
+            + parameter * parameter * parameter;
+    }
+}
+
+public sealed class LatestAppearanceRequest
+{
+    private int _version;
+    public int Begin() => ++_version;
+    public bool IsCurrent(int version) => version == _version;
 }
 
 public interface IAppearancePreferenceStore

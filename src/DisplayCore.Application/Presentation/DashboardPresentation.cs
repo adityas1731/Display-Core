@@ -44,6 +44,33 @@ public static class TransientToastPresentation
         string.IsNullOrWhiteSpace(detail) ? title : $"{title} — {detail}";
 }
 
+public static class TransientBannerPresentation
+{
+    public static readonly TimeSpan FullyVisibleDuration = TimeSpan.FromSeconds(9);
+    public static readonly TimeSpan FadeOutDuration = TimeSpan.FromSeconds(1);
+    public static readonly TimeSpan TotalDuration = FullyVisibleDuration + FadeOutDuration;
+
+    public static string Signature(string title, string message, int severity) =>
+        $"{severity}|{title}|{message}";
+}
+
+public static class MotionPresentation
+{
+    public static readonly TimeSpan EnterDuration = TimeSpan.FromMilliseconds(220);
+    public static readonly TimeSpan ExitDuration = TimeSpan.FromMilliseconds(180);
+    public static readonly TimeSpan PageDuration = TimeSpan.FromMilliseconds(180);
+    public static readonly TimeSpan StateDuration = TimeSpan.FromMilliseconds(160);
+    public static readonly TimeSpan ThemeDuration = TimeSpan.FromMilliseconds(200);
+    public const double PageOffset = 8;
+
+    public static double EaseOut(double progress) => 1 - Math.Pow(1 - Math.Clamp(progress, 0, 1), 3);
+    public static double EaseInOut(double progress)
+    {
+        var value = Math.Clamp(progress, 0, 1);
+        return value < .5 ? 4 * value * value * value : 1 - Math.Pow(-2 * value + 2, 3) / 2;
+    }
+}
+
 public sealed class RefreshInteractionState
 {
     public bool IsRefreshing { get; private set; }
@@ -84,7 +111,7 @@ public static class ContextPanelPresentation
         availableWidth < WallpaperOverlayBreakpoint;
 
     public static double WallpaperWidth(double availableWidth) =>
-        Math.Min(400, Math.Max(300, availableWidth * .33));
+        Math.Min(420, Math.Max(360, availableWidth * .34));
 }
 
 public static class TopologyViewportPresentation
@@ -122,6 +149,13 @@ public readonly record struct WallpaperGalleryLayout(int Columns, double ItemWid
     }
 }
 
+public static class WallpaperSelectionPresentation
+{
+    public const double SelectorSize = 20;
+    public const double SelectorCornerRadius = 5;
+    public const double SelectorInset = 9;
+}
+
 public static class ProfilePreviewPresentation
 {
     public const double DashboardMinimumWidth = 148;
@@ -130,6 +164,7 @@ public static class ProfilePreviewPresentation
     public const double ProfilesMinimumWidth = 250;
     public const double ProfilesMaximumWidth = 420;
     public const double ProfilesHeight = 150;
+    public const double ProfilesRowMaximumWidth = 1080;
 
     public static double DashboardWidth(double availableWidth) =>
         ResponsiveWidth(availableWidth, .48, DashboardMinimumWidth, DashboardMaximumWidth);
@@ -153,6 +188,18 @@ public static class ProfilePreviewPresentation
 
 public static class ScrollRouting
 {
+    public static bool TryGetFallbackTarget(
+        double offsetBeforeNativeHandling,
+        double currentOffset,
+        double scrollableHeight,
+        int wheelDelta,
+        out double targetOffset)
+    {
+        targetOffset = currentOffset;
+        if (Math.Abs(currentOffset - offsetBeforeNativeHandling) > .01) return false;
+        return TryGetTargetOffset(currentOffset, scrollableHeight, wheelDelta, out targetOffset);
+    }
+
     public static bool TryGetTargetOffset(
         double currentOffset,
         double scrollableHeight,

@@ -15,7 +15,11 @@ public sealed class HotkeyService(IHotkeyStore store, IGlobalHotkeyRegistrar reg
     private bool _initialized;
     public bool IsCapturing { get; set; }
     private readonly Dictionary<Guid, HotkeyStatus> _statuses = [];
+    private readonly Dictionary<Guid, HotkeyAvailability> _availability = [];
     public HotkeyStatus Status(Guid id) => _statuses.GetValueOrDefault(id, HotkeyStatus.Unavailable);
+    public HotkeyAvailability Availability(Guid id) => _availability.TryGetValue(id, out var availability)
+        ? availability
+        : new(HotkeyAvailabilityKind.RegistrationFailure, Diagnostic: "The shortcut is not registered.");
 
     public event EventHandler<ProfileHotkeyEventArgs>? Pressed;
     public IReadOnlyList<ProfileHotkeyBinding> Bindings => Array.AsReadOnly(_bindings);
@@ -42,7 +46,8 @@ public sealed class HotkeyService(IHotkeyStore store, IGlobalHotkeyRegistrar reg
     public async Task<HotkeyConfigurationResult> SetBindingAsync(ProfileHotkeyBinding binding,
         CancellationToken cancellationToken = default)
     {
-        Validate(binding);
+        if (Invalid(binding) is { } invalid) return invalid;
+        binding = HotkeyChord.Normalize(binding);
         if (!_initialized) throw new HotkeyConfigurationException("Hotkey configuration is unavailable; the existing file is preserved.");
         await _gate.WaitAsync(cancellationToken);
         try
@@ -50,13 +55,25 @@ public sealed class HotkeyService(IHotkeyStore store, IGlobalHotkeyRegistrar reg
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (binding.Action == HotkeyAction.ApplyProfile && !_availableProfiles.Contains(binding.ProfileId))
                 throw new HotkeyConfigurationException("The selected profile no longer exists.");
-            if (_bindings.Any(item => item.Id != binding.Id
-                && item.Modifiers == binding.Modifiers && item.VirtualKey == binding.VirtualKey))
-                throw new HotkeyConfigurationException("That shortcut is already assigned.");
+            if (FindInternalOwner(binding) is { } owner)
+                return InternalConflict(owner);
             var old = _bindings.SingleOrDefault(item => item.Id == binding.Id);
+            if (old is not null && HotkeyChord.From(old) == HotkeyChord.From(binding)
+                && Status(old.Id) == HotkeyStatus.Active)
+            {
+                if (old != binding)
+                {
+                    var sameChord = _bindings.Where(item => item.Id != binding.Id).Append(binding).ToArray();
+                    await store.SaveAsync(sameChord, cancellationToken);
+                    _bindings = sameChord;
+                }
+                _statuses[binding.Id] = HotkeyStatus.Active;
+                _availability[binding.Id] = HotkeyAvailability.Available;
+                return new([]);
+            }
             var registration = registrar.Register(binding);
             if (!registration.Succeeded)
-                return new([registration.Error ?? "Windows refused this shortcut."]);
+                return NativeFailure(registration);
             var next = _bindings.Where(item => item.Id != binding.Id).Append(binding).ToArray();
             try { await store.SaveAsync(next, cancellationToken); }
             catch
@@ -69,7 +86,95 @@ public sealed class HotkeyService(IHotkeyStore store, IGlobalHotkeyRegistrar reg
                 && (old.Modifiers != binding.Modifiers || old.VirtualKey != binding.VirtualKey)) registrar.Unregister(old);
             _bindings = next;
             _statuses[binding.Id] = HotkeyStatus.Active;
+            _availability[binding.Id] = HotkeyAvailability.Available;
             return new([]);
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async Task<HotkeyConfigurationResult> CheckAvailabilityAsync(ProfileHotkeyBinding binding,
+        CancellationToken cancellationToken = default)
+    {
+        if (Invalid(binding) is { } invalid) return invalid;
+        binding = HotkeyChord.Normalize(binding);
+        if (!_initialized)
+            throw new HotkeyConfigurationException("Hotkey configuration is unavailable; the existing file is preserved.");
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (FindInternalOwner(binding) is { } owner) return InternalConflict(owner);
+            var old = _bindings.SingleOrDefault(item => item.Id == binding.Id);
+            if (old is not null && HotkeyChord.From(old) == HotkeyChord.From(binding)
+                && Status(old.Id) == HotkeyStatus.Active)
+                return new([]);
+
+            var registered = false;
+            try
+            {
+                var result = registrar.Register(binding);
+                if (!result.Succeeded) return NativeFailure(result);
+                registered = true;
+                return new([]);
+            }
+            finally
+            {
+                if (registered) registrar.Unregister(binding);
+            }
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async Task<HotkeyConfigurationResult> ReplaceBindingAsync(ProfileHotkeyBinding binding,
+        Guid owningBindingId, CancellationToken cancellationToken = default)
+    {
+        if (Invalid(binding) is { } invalid) return invalid;
+        binding = HotkeyChord.Normalize(binding);
+        if (!_initialized)
+            throw new HotkeyConfigurationException("Hotkey configuration is unavailable; the existing file is preserved.");
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (binding.Action == HotkeyAction.ApplyProfile && !_availableProfiles.Contains(binding.ProfileId))
+                throw new HotkeyConfigurationException("The selected profile no longer exists.");
+            var owner = _bindings.SingleOrDefault(item => item.Id == owningBindingId);
+            if (owner is null || owner.Id == binding.Id
+                || HotkeyChord.From(owner) != HotkeyChord.From(binding))
+                return new(["The conflicting DisplayCore shortcut changed before replacement."],
+                    new(HotkeyAvailabilityKind.RegistrationFailure,
+                        Diagnostic: "The selected internal owner no longer owns this chord."));
+
+            var targetOld = _bindings.SingleOrDefault(item => item.Id == binding.Id);
+            registrar.Unregister(owner);
+            var candidateRegistered = false;
+            try
+            {
+                var registration = registrar.Register(binding);
+                if (!registration.Succeeded)
+                {
+                    registrar.Register(owner);
+                    return NativeFailure(registration);
+                }
+                candidateRegistered = true;
+                var next = _bindings.Where(item => item.Id != owner.Id && item.Id != binding.Id)
+                    .Append(binding).ToArray();
+                await store.SaveAsync(next, cancellationToken);
+                if (targetOld is not null && HotkeyChord.From(targetOld) != HotkeyChord.From(binding))
+                    registrar.Unregister(targetOld);
+                _bindings = next;
+                _statuses.Remove(owner.Id);
+                _availability.Remove(owner.Id);
+                _statuses[binding.Id] = HotkeyStatus.Active;
+                _availability[binding.Id] = HotkeyAvailability.Available;
+                return new([]);
+            }
+            catch
+            {
+                if (candidateRegistered) registrar.Unregister(binding);
+                registrar.Register(owner);
+                throw;
+            }
         }
         finally { _gate.Release(); }
     }
@@ -88,6 +193,7 @@ public sealed class HotkeyService(IHotkeyStore store, IGlobalHotkeyRegistrar reg
             if (old is not null) registrar.Unregister(old);
             _bindings = next;
             _statuses.Remove(profileId);
+            _availability.Remove(profileId);
             return new([]);
         }
         finally { _gate.Release(); }
@@ -129,6 +235,7 @@ public sealed class HotkeyService(IHotkeyStore store, IGlobalHotkeyRegistrar reg
             {
                 registrar.Unregister(binding);
                 _statuses.Remove(binding.Id);
+                _availability.Remove(binding.Id);
             }
             _bindings = remaining;
             _logger.LogInformation("Removed {HotkeyCount} hotkey bindings for deleted profile {ProfileId}.",
@@ -146,6 +253,7 @@ public sealed class HotkeyService(IHotkeyStore store, IGlobalHotkeyRegistrar reg
         var remaining = _bindings.Except(stale).ToArray();
         await store.SaveAsync(remaining, cancellationToken);
         foreach (var binding in stale) _statuses.Remove(binding.Id);
+        foreach (var binding in stale) _availability.Remove(binding.Id);
         _bindings = remaining;
         _logger.LogWarning("Removed {HotkeyCount} stale profile hotkey bindings during reconciliation.", stale.Length);
         return [$"Removed {stale.Length} saved profile hotkey binding{(stale.Length == 1 ? "" : "s")} because the target profile no longer exists."];
@@ -155,30 +263,76 @@ public sealed class HotkeyService(IHotkeyStore store, IGlobalHotkeyRegistrar reg
     {
         registrar.Clear();
         _statuses.Clear();
+        _availability.Clear();
         var warnings = new List<string>();
-        var duplicateGestures = _bindings.GroupBy(item => (item.Modifiers, item.VirtualKey))
+        var duplicateGestures = _bindings.GroupBy(HotkeyChord.From)
             .Where(group => group.Count() > 1).SelectMany(group => group).ToHashSet();
         foreach (var binding in _bindings)
         {
             if (duplicateGestures.Contains(binding))
             {
                 _statuses[binding.Id] = HotkeyStatus.Conflict;
-                warnings.Add($"Duplicate hotkey binding for profile {binding.ProfileId} was not registered.");
+                var owner = _bindings.First(item => item.Id != binding.Id
+                    && HotkeyChord.From(item) == HotkeyChord.From(binding));
+                _availability[binding.Id] = new(HotkeyAvailabilityKind.InternalConflict,
+                    owner.Id, owner.ProfileId, owner.Action);
+                warnings.Add("A duplicate saved shortcut was not registered.");
                 continue;
             }
             var result = registrar.Register(binding);
             _statuses[binding.Id] = result.Succeeded ? HotkeyStatus.Active : HotkeyStatus.Conflict;
             if (result.Succeeded)
+            {
+                _availability[binding.Id] = HotkeyAvailability.Available;
                 _logger.LogDebug("Global hotkey registered for action {Action}.", binding.Action);
+            }
             else
             {
+                _availability[binding.Id] = NativeAvailability(result);
                 var warning = result.Error ?? "Windows rejected the global hotkey registration.";
-                warnings.Add($"Profile {binding.ProfileId}: {warning}");
+                warnings.Add("A saved shortcut could not be registered.");
                 _logger.LogWarning("Global hotkey registration failed for profile {ProfileId}: {Reason}",
                     binding.ProfileId, warning);
             }
         }
         return new(warnings);
+    }
+
+    private ProfileHotkeyBinding? FindInternalOwner(ProfileHotkeyBinding candidate)
+    {
+        var chord = HotkeyChord.From(candidate);
+        return _bindings.FirstOrDefault(item => item.Id != candidate.Id
+            && HotkeyChord.From(item) == chord);
+    }
+
+    private static HotkeyConfigurationResult InternalConflict(ProfileHotkeyBinding owner) =>
+        new(["That shortcut is already assigned in DisplayCore."],
+            new(HotkeyAvailabilityKind.InternalConflict,
+                owner.Id, owner.ProfileId, owner.Action));
+
+    private static HotkeyConfigurationResult NativeFailure(HotkeyRegistrationResult registration)
+    {
+        var availability = NativeAvailability(registration);
+        var warning = availability.Kind == HotkeyAvailabilityKind.ExternalConflict
+            ? "That shortcut is already registered by another application or Windows."
+            : "Windows could not register this shortcut.";
+        return new([warning], availability);
+    }
+
+    private static HotkeyAvailability NativeAvailability(HotkeyRegistrationResult registration) =>
+        new(registration.FailureKind == NativeHotkeyFailureKind.ExternalConflict
+                ? HotkeyAvailabilityKind.ExternalConflict
+                : HotkeyAvailabilityKind.RegistrationFailure,
+            Diagnostic: registration.Error);
+
+    private static HotkeyConfigurationResult? Invalid(ProfileHotkeyBinding binding)
+    {
+        try { Validate(binding); return null; }
+        catch (HotkeyConfigurationException exception)
+        {
+            return new(["Use at least one modifier with a supported key."],
+                new(HotkeyAvailabilityKind.InvalidShortcut, Diagnostic: exception.Message));
+        }
     }
 
     public static void Validate(ProfileHotkeyBinding binding)

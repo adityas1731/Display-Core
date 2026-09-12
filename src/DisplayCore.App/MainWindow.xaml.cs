@@ -3,6 +3,7 @@ using DisplayCore.Application.Appearance;
 using DisplayCore.Application.Displays;
 using DisplayCore.Application.Presentation;
 using DisplayCore.Application.Profiles;
+using DisplayCore.Application.Tray;
 using DisplayCore.Application.Wallpapers;
 using DisplayCore.Application.Hotkeys;
 using DisplayCore.Core.Displays;
@@ -10,9 +11,13 @@ using DisplayCore.Core.Wallpapers;
 using DisplayCore.Platform.Windows;
 using DisplayCore.App.Controls;
 using System.Diagnostics;
+using System.Numerics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Windowing;
@@ -41,23 +46,33 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private WallpaperApplyService? _wallpaperApply;
     private IWallpaperImageCatalog? _wallpaperImages;
     private DisplaySnapshot? _lastSnapshot;
-    private Guid? _selectedWallpaperId;
     private DisplayIdentity? _selectedWallpaperTarget, _editingAlias;
     private Func<bool>? _closeRequested;
     private string? _notificationWarning;
     private bool _ready, _pendingRefresh, _closed, _allowClose, _updatingStartup, _updatingAppearance,
         _updatingWallpaperUi, _applyingWallpaper;
     private Storyboard? _refreshAnimation;
-    private Storyboard? _globalAppearanceAnimation, _settingsAppearanceAnimation;
+    private Storyboard? _settingsAppearanceAnimation;
+    private readonly LatestAppearanceRequest _appearanceRequests = new();
+    private ThemeToggleInteraction _themeToggleInteraction;
+    private int _themeToggleVersion;
+    private readonly Stopwatch _themeToggleClock = new();
+    private ThemeToggleAnimation? _themeToggleAnimation;
     private DisplayIdentity? _renderedWallpaperIdentity;
     private string? _renderedWallpaperPath;
     private bool _renderedWallpaperAvailable;
     private bool _hasPresentedSnapshot;
     private int _toastVersion;
+    private int _bannerVersion;
+    private int _pageTransitionVersion;
+    private string? _bannerSignature;
+    private string? _currentPage;
 
     public MainWindow()
     {
         InitializeComponent();
+        ConfigureThemeToggleClip();
+        ConfigureHotkeyDisclosure(NewProfileHotkeyExpander, NewProfileHotkeyContent);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         _ready = true;
@@ -69,15 +84,9 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
         PrimaryNavigation.ActualThemeChanged += OnActualThemeChanged;
-        PrimaryNavigation.DisplayModeChanged += (_, _) =>
-            RunningStatusText.Visibility = PrimaryNavigation.DisplayMode == NavigationViewDisplayMode.Expanded
-                ? Visibility.Visible
-                : Visibility.Collapsed;
+        PrimaryNavigation.DisplayModeChanged += (_, _) => UpdatePaneFooter();
         _relativeTimer.Tick += (_, _) => UpdatedText.Text = _manualRefresh.Text;
         ApplicationVersion.Text = "Version " + (typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "Unavailable");
-        foreach (var action in Enum.GetValues<HotkeyAction>())
-            HotkeyActionSelector.Items.Add(new ComboBoxItem { Content = HotkeyNavigation.ActionName(action), Tag = action });
-        HotkeyActionSelector.SelectedIndex = 0;
         Navigate("Dashboard");
     }
 
@@ -88,7 +97,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     public void ConfigureBackground(IBackgroundSettings settings) { _backgroundSettings = settings; SyncStartup(); }
     public void ConfigureInterface(DisplayAliases aliases, HotkeyService hotkeys, IWallpaperImageCatalog images, bool loggingAvailable)
     { _aliases = aliases; _hotkeys = hotkeys; _wallpaperImages = images; LoggingStatus.Text = loggingAvailable ? "Local diagnostic logging is active." : "File logging is unavailable.";
-        if (_lastSnapshot is not null) { _topology.Update(_lastSnapshot, _aliases); RenderDisplays(); _ = ReloadProfilesAsync(); } RenderHotkeys(); }
+        if (_lastSnapshot is not null) { _topology.Update(_lastSnapshot, _aliases); RenderDisplays(); _ = ReloadProfilesAsync(); }
+        RefreshProfileHotkeyHosts(); }
     public void ConfigureWallpapers(WallpaperLibraryService library, WallpaperApplyService apply)
     { _wallpaperLibrary = library; _wallpaperApply = apply; _ = LoadWallpaperLibraryAsync(); }
     public void StartDiscovery(DisplayDiscoveryService discovery, IDisplayProfileService profiles,
@@ -102,26 +112,97 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private void Navigate(string page)
     {
         var item = PrimaryNavigation.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => Equals(i.Tag, page));
-        PrimaryNavigation.SelectedItem = item;
-        ShowPage(page);
+        if (ReferenceEquals(PrimaryNavigation.SelectedItem, item)) ShowPage(page);
+        else PrimaryNavigation.SelectedItem = item;
     }
     private void NavigationSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     { if (_ready) ShowPage(args.SelectedItemContainer?.Tag as string ?? "Dashboard"); }
     private void ShowPage(string page)
     {
         if (page != "Dashboard" && _dashboardProfilesOpen) _ = SetDashboardProfilesAsync(false);
-        if (page != "Wallpapers" && _wallpaperPanelOpen) _ = SetWallpaperPanelAsync(false);
-        foreach (var pair in new (FrameworkElement Element, string Page)[] { (DashboardPage, "Dashboard"), (DisplaysPage, "Displays"),
-            (ProfilesPage, "Profiles"), (WallpapersPage, "Wallpapers"), (HotkeysPage, "Hotkeys"), (SettingsPage, "Settings") })
-            pair.Element.Visibility = pair.Page == page ? Visibility.Visible : Visibility.Collapsed;
+        if (page != "Wallpapers" && _wallpaperPanelOpen)
+        {
+            _wallpaperInteraction.ClearApply();
+            _ = SetWallpaperPanelAsync(false);
+        }
+        var pages = new (FrameworkElement Element, string Page)[] { (DashboardPage, "Dashboard"), (DisplaysPage, "Displays"),
+            (ProfilesPage, "Profiles"), (WallpapersPage, "Wallpapers"), (SettingsPage, "Settings") };
+        var target = pages.First(pair => pair.Page == page).Element;
+        var changedPage = !string.Equals(_currentPage, page, StringComparison.Ordinal);
+        foreach (var pair in pages) pair.Element.Visibility = pair.Element == target
+            ? Visibility.Visible : Visibility.Collapsed;
+        _currentPage = page;
+        if (changedPage) _ = AnimatePageEnterAsync(target, ++_pageTransitionVersion);
+        if (!changedPage) return;
         if (page == "Profiles")
         {
             _ = ReloadProfilesAsync();
         }
-        if (page == "Wallpapers") RenderWallpapers();
-        if (page == "Hotkeys") RenderHotkeys();
+        if (page == "Wallpapers")
+        {
+            _wallpaperInteraction.EnterPage();
+            RenderWallpapers();
+        }
         if (page == "Settings") SyncStartup();
         if (page == "Dashboard") UpdatedText.Text = _manualRefresh.Text;
+    }
+
+    private async Task AnimatePageEnterAsync(FrameworkElement page, int version)
+    {
+        var transform = page.RenderTransform as TranslateTransform ?? new TranslateTransform();
+        page.RenderTransform = transform;
+        if (!new UISettings().AnimationsEnabled)
+        {
+            page.Opacity = 1;
+            transform.Y = 0;
+            return;
+        }
+        page.Opacity = 0;
+        transform.Y = MotionPresentation.PageOffset;
+        var timer = Stopwatch.StartNew();
+        while (!_closed && version == _pageTransitionVersion && page.Visibility == Visibility.Visible)
+        {
+            var progress = Math.Min(1, timer.Elapsed.TotalMilliseconds /
+                MotionPresentation.PageDuration.TotalMilliseconds);
+            var eased = MotionPresentation.EaseOut(progress);
+            page.Opacity = eased;
+            transform.Y = MotionPresentation.PageOffset * (1 - eased);
+            if (progress >= 1) return;
+            await Task.Delay(16, _lifetime.Token);
+        }
+    }
+
+    private async void NavigationPaneOpening(NavigationView sender, object args)
+    {
+        UpdatePaneFooter();
+        if (!new UISettings().AnimationsEnabled || RunningStatusText.Visibility != Visibility.Visible)
+        {
+            RunningStatusText.Opacity = 1;
+            return;
+        }
+        RunningStatusText.Opacity = 0;
+        var timer = Stopwatch.StartNew();
+        while (!_closed && sender.IsPaneOpen)
+        {
+            var progress = Math.Min(1, timer.Elapsed.TotalMilliseconds /
+                MotionPresentation.StateDuration.TotalMilliseconds);
+            RunningStatusText.Opacity = MotionPresentation.EaseOut(progress);
+            if (progress >= 1) return;
+            await Task.Delay(16, _lifetime.Token);
+        }
+    }
+
+    private void NavigationPaneClosing(NavigationView sender, NavigationViewPaneClosingEventArgs args)
+    {
+        RunningStatusText.Opacity = 0;
+    }
+
+    private void UpdatePaneFooter()
+    {
+        RunningStatusText.Visibility = PrimaryNavigation.IsPaneOpen
+            && PrimaryNavigation.DisplayMode == NavigationViewDisplayMode.Expanded
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (RunningStatusText.Visibility == Visibility.Visible) RunningStatusText.Opacity = 1;
     }
     public void OpenWallpapers() { Navigate("Wallpapers"); ShowAndActivate(); }
     private void OnDisplaysChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(() => _ = RefreshAsync());
@@ -157,7 +238,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             return true;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return false; }
-        catch (Exception exception) { if (!_closed) ShowMessage("Unable to discover displays", exception.Message, InfoBarSeverity.Error); return false; }
+        catch (Exception) { if (!_closed) ShowMessage("Display information unavailable",
+            "DisplayCore couldn't refresh the connected displays right now.", InfoBarSeverity.Error); return false; }
         finally
         {
             _refreshState.End();
@@ -286,11 +368,11 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             if (!_closed)
             {
                 _commands!.ObservedProfileId = _profilePresentation.Profiles.FirstOrDefault(p => p.MatchesCurrent)?.Preview.Profile.Id;
-                if (changed) { RenderProfiles(); RenderHotkeys(); }
+                if (changed) RenderProfiles();
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception ex) { if (!_closed) ShowMessage("Profiles unavailable", ex.Message, InfoBarSeverity.Warning); }
+        catch (Exception) { if (!_closed) ShowMessage("Profiles unavailable", "Saved profiles couldn't be loaded right now.", InfoBarSeverity.Warning); }
     }
     private async void ApplyProfileClicked(object sender, RoutedEventArgs args)
     {
@@ -301,11 +383,34 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             var outcome = await _profilePresentation.ApplyAsync(id, _lifetime.Token);
             if (_closed) return;
             if (outcome.Result?.Succeeded == true) ShowMessage("Profile applied: " + profile.Preview.Profile.Name, "", InfoBarSeverity.Success);
-            else if (outcome.Feedback is { } feedback) ShowMessage(feedback.Title, feedback.Message, InfoBarSeverity.Warning);
+            else if (outcome.Result is { } result)
+            {
+                var available = _topology.KnownDisplays.Where(display => display.IsAvailable)
+                    .Select(display => display.Identity)
+                    .Concat(_topology.Displays.Where(display => display.Identity is not null)
+                        .Select(display => display.Identity!.Value))
+                    .ToHashSet();
+                var missing = profile.Preview.Displays.Where(display => display.Enabled
+                        && !available.Contains(display.Identity))
+                    .Select(display => display.Name).ToArray();
+                var feedback = ProfileCommandFeedbackPresentation.Create(
+                    profile.Preview.Profile.Name, result.Status, missing);
+                if (feedback is not null) ShowMessage(feedback.Title, feedback.Message,
+                    feedback.Severity switch
+                    {
+                        UserNotificationSeverity.Error => InfoBarSeverity.Error,
+                        UserNotificationSeverity.Warning => InfoBarSeverity.Warning,
+                        _ => InfoBarSeverity.Informational
+                    });
+            }
+            else if (outcome.Feedback is { } feedback) ShowMessage(feedback.Title, feedback.Message,
+                feedback.Severity == UserNotificationSeverity.Error
+                    ? InfoBarSeverity.Error : InfoBarSeverity.Warning);
             await RefreshAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception ex) { if (!_closed) ShowMessage("Unable to apply profile", ex.Message, InfoBarSeverity.Error); }
+        catch (Exception) { if (!_closed) ShowMessage($"Couldn't apply “{profile.Preview.Profile.Name}”",
+            "The display arrangement couldn't be changed.", InfoBarSeverity.Error); }
     }
     private async void DeleteProfileClicked(object sender, RoutedEventArgs args)
     {
@@ -313,34 +418,17 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         var name = _profilePresentation?.Profiles.FirstOrDefault(p => p.Preview.Profile.Id == id)?.Preview.Profile.Name;
         ProfileDeletionImpact impact;
         try { impact = await _profiles.GetDeleteImpactAsync(id, _lifetime.Token); }
-        catch (Exception ex) { ShowMessage("Unable to delete profile", ex.Message, InfoBarSeverity.Error); return; }
+        catch (Exception) { ShowMessage("Couldn't delete profile", "DisplayCore couldn't prepare that change.", InfoBarSeverity.Error); return; }
         var dependency = impact.DependentHotkeyCount == 0
             ? "This profile will be removed."
             : $"{impact.DependentHotkeyCount} hotkey{(impact.DependentHotkeyCount == 1 ? " uses" : "s use")} this profile and will also be removed.";
         if (!await ConfirmAsync($"Delete “{name ?? "profile"}”?", dependency, "Delete")) return;
         try { await _profiles.DeleteAsync(id, _lifetime.Token); ProfilesChanged?.Invoke(this, EventArgs.Empty); await ReloadProfilesAsync(); }
-        catch (Exception ex) { if (!_closed) ShowMessage("Unable to delete profile", ex.Message, InfoBarSeverity.Error); }
+        catch (Exception) { if (!_closed) ShowMessage("Couldn't delete profile", "The saved profile wasn't changed.", InfoBarSeverity.Error); }
     }
     private async void RenameProfileClicked(object sender, RoutedEventArgs args)
     {
-        if (_profiles is null || sender is not FrameworkElement { Tag: Guid id }) return;
-        var profile = _profilePresentation?.Profiles.FirstOrDefault(item => item.Preview.Profile.Id == id)?.Preview.Profile;
-        if (profile is null) return;
-        var name = new TextBox { Text = profile.Name, Header = "Profile name", MaxLength = 100 };
-        var dialog = new ContentDialog
-        {
-            XamlRoot = ShellContent.XamlRoot, RequestedTheme = PrimaryNavigation.ActualTheme,
-            Title = "Rename profile", Content = name, PrimaryButtonText = "Rename", CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary
-        };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        try
-        {
-            await _profiles.RenameAsync(id, name.Text, _lifetime.Token);
-            ProfilesChanged?.Invoke(this, EventArgs.Empty);
-            await ReloadProfilesAsync();
-        }
-        catch (Exception ex) { if (!_closed) ShowMessage("Unable to rename profile", ex.Message, InfoBarSeverity.Error); }
+        if (sender is FrameworkElement { Tag: Guid id }) await NavigateToProfileHotkeyAsync(id);
     }
     private async Task<bool> ConfirmAsync(string title, string content, string action)
     {
@@ -349,12 +437,17 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
     private void ManageProfilesClicked(object sender, RoutedEventArgs args) => Navigate("Profiles");
-    private async void ChangeWallpaperClicked(object sender, RoutedEventArgs args)
-    { _selectedWallpaperTarget = _topology.SelectedIdentity; Navigate("Wallpapers"); await SetWallpaperPanelAsync(true); }
+    private void ChangeWallpaperClicked(object sender, RoutedEventArgs args)
+    {
+        _selectedWallpaperTarget = _topology.SelectedIdentity;
+        _selectedWallpaperTargets.Clear();
+        _wallpaperTargetsInitialized = false;
+        Navigate("Wallpapers");
+    }
     private async void WindowsSettingsClicked(object sender, RoutedEventArgs args) => await ShellActionAsync(WindowsShell.OpenDisplaySettingsAsync);
     private async void OpenLogsClicked(object sender, RoutedEventArgs args) => await ShellActionAsync(WindowsShell.OpenLogsAsync);
     private async Task ShellActionAsync(Func<Task> action)
-    { try { await action(); } catch (Exception ex) { ShowMessage("Unable to open location", ex.Message, InfoBarSeverity.Warning); } }
+    { try { await action(); } catch (Exception) { ShowMessage("Couldn't open that location", "Try again from Windows Explorer.", InfoBarSeverity.Warning); } }
     private void SyncStartup()
     { if (_backgroundSettings is null) return; _updatingStartup = true; StartupToggle.IsOn = _backgroundSettings.StartupEnabled; _updatingStartup = false; }
     private async void StartupToggleChanged(object sender, RoutedEventArgs args)
@@ -363,7 +456,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         try
         {
             var result = await _backgroundSettings.SetStartupEnabledAsync(StartupToggle.IsOn, _lifetime.Token);
-            SyncStartup(); if (!result.Succeeded) ShowMessage("Unable to change startup setting", result.Error ?? "", InfoBarSeverity.Error);
+            SyncStartup(); if (!result.Succeeded) ShowMessage("Startup setting wasn't changed",
+                "DisplayCore couldn't update Start with Windows.", InfoBarSeverity.Error);
         }
         finally { if (!_closed) StartupToggle.IsEnabled = true; }
     }
@@ -373,32 +467,41 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         var panels = new[] { GeneralSettings, StartupSettings, AppearanceSettingsPanel, DiagnosticsSettings, AboutSettings };
         for (var i = 0; i < panels.Length; i++) panels[i].Visibility = i == SettingsCategory.SelectedIndex ? Visibility.Visible : Visibility.Collapsed;
     }
-    private async void GlobalAppearanceChanged(object sender, RoutedEventArgs args)
+    private async void GlobalThemeToggleClicked(object sender, RoutedEventArgs args)
     {
-        var dark = sender is FrameworkElement { Tag: "Dark" };
-        MoveSegmentIndicator(GlobalAppearanceIndicatorTransform,
-            dark ? 58 : 0,
-            ref _globalAppearanceAnimation);
-        if (_ready && !_updatingAppearance)
-            await SetAppearancePreferenceAsync(dark ? AppearancePreference.Dark : AppearancePreference.Light);
+        if (!_ready || _updatingAppearance) return;
+        var light = sender is ToggleButton { IsChecked: true };
+        await SetAppearancePreferenceAsync(AppearancePresentation.FromQuickToggle(light));
     }
     private async void AppearanceSelectionChanged(object sender, RoutedEventArgs args)
     {
+        if (!_ready || _updatingAppearance) return;
         var index = sender is FrameworkElement { Tag: string value } && int.TryParse(value, out var parsed)
             ? parsed : 0;
-        MoveSegmentIndicator(AppearanceIndicatorTransform,
-            index * 116,
-            ref _settingsAppearanceAnimation);
-        if (_ready && !_updatingAppearance) await SetAppearanceAsync(index);
+        await SetAppearanceAsync(index);
     }
     private async Task SetAppearanceAsync(int index)
         => await SetAppearancePreferenceAsync(AppearancePresentation.FromIndex(index));
     private async Task SetAppearancePreferenceAsync(AppearancePreference preference)
     {
         if (_appearanceSettings is null) return;
+        var version = _appearanceRequests.Begin();
+        SyncAppearance(preference);
         await _themeGate.WaitAsync();
-        try { await _appearanceSettings.SetAsync(preference, _lifetime.Token); SyncAppearance(_appearanceSettings.Current); }
-        catch (Exception ex) { if (!_closed) { SyncAppearance(_appearanceSettings.Current); ShowMessage("Unable to save appearance", ex.Message, InfoBarSeverity.Error); } }
+        try
+        {
+            if (!_appearanceRequests.IsCurrent(version)) return;
+            await _appearanceSettings.SetAsync(preference, _lifetime.Token);
+        }
+        catch (Exception)
+        {
+            if (!_closed && _appearanceRequests.IsCurrent(version))
+            {
+                SyncAppearance(_appearanceSettings.Current);
+                ShowMessage("Appearance wasn't saved", "DisplayCore returned to your previous theme.",
+                    InfoBarSeverity.Error);
+            }
+        }
         finally { _themeGate.Release(); }
     }
     private void SyncAppearance(AppearancePreference preference)
@@ -408,18 +511,15 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         SystemTheme.IsChecked = index == 0;
         LightTheme.IsChecked = index == 1;
         DarkTheme.IsChecked = index == 2;
+        var light = AppearancePresentation.ResolveEffectiveLight(preference,
+            PrimaryNavigation.ActualTheme == ElementTheme.Light);
+        GlobalThemeToggle.IsChecked = light;
+        ToolTipService.SetToolTip(GlobalThemeToggle, light ? "Switch to Dark" : "Switch to Light");
+        RetargetThemeToggle(light);
         PrimaryNavigation.RequestedTheme = preference switch { AppearancePreference.Light => ElementTheme.Light, AppearancePreference.Dark => ElementTheme.Dark, _ => ElementTheme.Default };
-        var globalIndex = preference == AppearancePreference.Light ? 0
-            : preference == AppearancePreference.Dark ? 1
-            : PrimaryNavigation.ActualTheme == ElementTheme.Light ? 0 : 1;
-        GlobalLightTheme.IsChecked = globalIndex == 0;
-        GlobalDarkTheme.IsChecked = globalIndex == 1;
         MoveSegmentIndicator(AppearanceIndicatorTransform,
             index * 116,
             ref _settingsAppearanceAnimation);
-        MoveSegmentIndicator(GlobalAppearanceIndicatorTransform,
-            globalIndex * 58,
-            ref _globalAppearanceAnimation);
         _updatingAppearance = false; UpdateTitleBar();
     }
     private void OnActualThemeChanged(FrameworkElement sender, object args)
@@ -428,15 +528,13 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         if (_appearanceSettings?.Current == AppearancePreference.System)
         {
             _updatingAppearance = true;
-            var globalIndex = PrimaryNavigation.ActualTheme == ElementTheme.Light ? 0 : 1;
-            GlobalLightTheme.IsChecked = globalIndex == 0;
-            GlobalDarkTheme.IsChecked = globalIndex == 1;
-            MoveSegmentIndicator(GlobalAppearanceIndicatorTransform,
-                globalIndex * 58,
-                ref _globalAppearanceAnimation);
+            var light = PrimaryNavigation.ActualTheme == ElementTheme.Light;
+            GlobalThemeToggle.IsChecked = light;
+            ToolTipService.SetToolTip(GlobalThemeToggle, light ? "Switch to Dark" : "Switch to Light");
+            RetargetThemeToggle(light);
             _updatingAppearance = false;
         }
-        UpdateTitleBar(); RenderDisplays(); RenderProfiles(); RenderHotkeys();
+        UpdateTitleBar(); RefreshProfilePreviewThemes(); RefreshWallpaperThemes();
     }
     private static void MoveSegmentIndicator(TranslateTransform transform, double destination,
         ref Storyboard? storyboard)
@@ -454,7 +552,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         {
             From = origin,
             To = destination,
-            Duration = TimeSpan.FromMilliseconds(210),
+            Duration = MotionPresentation.ThemeDuration,
             EnableDependentAnimation = true,
             FillBehavior = FillBehavior.Stop,
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
@@ -465,13 +563,144 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         Storyboard.SetTargetProperty(animation, "X");
         storyboard.Begin();
     }
+
+    private void GlobalThemeTogglePointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        _themeToggleInteraction = ThemeToggleInteraction.Hover;
+        RetargetThemeToggle(GlobalThemeToggle.IsChecked == true);
+    }
+
+    private void ConfigureThemeToggleClip()
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(GlobalThemeClip);
+        var geometry = visual.Compositor.CreateRoundedRectangleGeometry();
+        var radius = new Vector2((float)ThemeTogglePresentation.TrackRadius);
+        geometry.Size = new Vector2((float)ThemeTogglePresentation.TrackWidth,
+            (float)ThemeTogglePresentation.TrackHeight);
+        geometry.CornerRadius = radius;
+        visual.Clip = visual.Compositor.CreateGeometricClip(geometry);
+    }
+
+    private void GlobalThemeTogglePointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        _themeToggleInteraction = ThemeToggleInteraction.Normal;
+        RetargetThemeToggle(GlobalThemeToggle.IsChecked == true);
+    }
+
+    private void GlobalThemeTogglePointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        _themeToggleInteraction = ThemeToggleInteraction.Pressed;
+        RetargetThemeToggle(GlobalThemeToggle.IsChecked == true);
+    }
+
+    private void GlobalThemeTogglePointerReleased(object sender, PointerRoutedEventArgs args)
+    {
+        _themeToggleInteraction = ThemeToggleInteraction.Hover;
+        RetargetThemeToggle(GlobalThemeToggle.IsChecked == true);
+    }
+
+    private void RetargetThemeToggle(bool light)
+    {
+        var version = ++_themeToggleVersion;
+        var target = ThemeTogglePresentation.State(light, _themeToggleInteraction);
+        var targetScale = target.MaskWidth / ThemeTogglePresentation.MaskDarkSize;
+        var fromDiskX = ThemeTogglePresentation.DarkDiskX + GlobalThemeDiskTransform.X;
+        var fromScale = GlobalThemeMaskScale.ScaleX;
+        var fromMaskY = GlobalThemeMaskTransform.Y;
+        var fromTrack = GlobalThemeTrackBrush.Color;
+        var fromDisk = GlobalThemeDiskBrush.Color;
+        var targetTrack = ColorFromArgb(target.TrackColor);
+        var targetDisk = ColorFromArgb(target.DiskColor);
+        if (!new UISettings().AnimationsEnabled)
+        {
+            StopThemeToggleAnimation();
+            ApplyThemeToggleFrame(target.DiskX, targetScale, target.MaskY, targetTrack, targetDisk);
+            return;
+        }
+
+        _themeToggleAnimation = new(version, fromDiskX, target.DiskX,
+            fromScale, targetScale, fromMaskY, target.MaskY,
+            fromTrack, targetTrack, fromDisk, targetDisk);
+        _themeToggleClock.Restart();
+        CompositionTarget.Rendering -= ThemeToggleRendering;
+        CompositionTarget.Rendering += ThemeToggleRendering;
+    }
+
+    private void ThemeToggleRendering(object? sender, object args)
+    {
+        var animation = _themeToggleAnimation;
+        if (_closed || animation is null || animation.Version != _themeToggleVersion)
+        {
+            StopThemeToggleAnimation();
+            return;
+        }
+        var progress = Math.Min(1,
+            _themeToggleClock.Elapsed.TotalMilliseconds / ThemeTogglePresentation.Duration.TotalMilliseconds);
+        var eased = ThemeTogglePresentation.EaseInOut(progress);
+        ApplyThemeToggleFrame(
+            animation.FromDiskX + ((animation.ToDiskX - animation.FromDiskX) * eased),
+            animation.FromMaskScale + ((animation.ToMaskScale - animation.FromMaskScale) * eased),
+            animation.FromMaskY + ((animation.ToMaskY - animation.FromMaskY) * eased),
+            LerpColor(animation.FromTrack, animation.ToTrack, eased),
+            LerpColor(animation.FromDisk, animation.ToDisk, eased));
+        if (progress >= 1) StopThemeToggleAnimation();
+    }
+
+    private void StopThemeToggleAnimation()
+    {
+        CompositionTarget.Rendering -= ThemeToggleRendering;
+        _themeToggleClock.Stop();
+        _themeToggleAnimation = null;
+    }
+
+    private void ApplyThemeToggleFrame(double diskX, double maskScale, double maskY,
+        Windows.UI.Color track, Windows.UI.Color disk)
+    {
+        GlobalThemeDiskTransform.X = diskX - ThemeTogglePresentation.DarkDiskX;
+        GlobalThemeMaskScale.ScaleX = GlobalThemeMaskScale.ScaleY = maskScale;
+        GlobalThemeMaskTransform.Y = maskY;
+        GlobalThemeTrackBrush.Color = track;
+        GlobalThemeMaskBrush.Color = track;
+        GlobalThemeDiskBrush.Color = disk;
+    }
+
+    private static Windows.UI.Color ColorFromArgb(uint value) => Windows.UI.Color.FromArgb(
+        (byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8), (byte)value);
+
+    private static Windows.UI.Color LerpColor(Windows.UI.Color from, Windows.UI.Color to, double progress) =>
+        Windows.UI.Color.FromArgb(
+            (byte)Math.Round(from.A + ((to.A - from.A) * progress)),
+            (byte)Math.Round(from.R + ((to.R - from.R) * progress)),
+            (byte)Math.Round(from.G + ((to.G - from.G) * progress)),
+            (byte)Math.Round(from.B + ((to.B - from.B) * progress)));
+
+    private sealed record ThemeToggleAnimation(
+        int Version,
+        double FromDiskX,
+        double ToDiskX,
+        double FromMaskScale,
+        double ToMaskScale,
+        double FromMaskY,
+        double ToMaskY,
+        Windows.UI.Color FromTrack,
+        Windows.UI.Color ToTrack,
+        Windows.UI.Color FromDisk,
+        Windows.UI.Color ToDisk);
     private void UpdateTitleBar()
     {
         if (!AppWindowTitleBar.IsCustomizationSupported()) return;
-        var background = (ResourceBrush("DisplayCoreNavigationBackgroundBrush") as SolidColorBrush)?.Color;
-        var foreground = (ResourceBrush("DisplayCoreTextPrimaryBrush") as SolidColorBrush)?.Color;
-        AppWindow.TitleBar.BackgroundColor = AppWindow.TitleBar.ButtonBackgroundColor = AppWindow.TitleBar.InactiveBackgroundColor = background;
-        AppWindow.TitleBar.ForegroundColor = AppWindow.TitleBar.ButtonForegroundColor = foreground;
+        var background = (ResourceBrush("DisplayCoreTitleBarBackgroundBrush") as SolidColorBrush)?.Color;
+        var hover = (ResourceBrush("DisplayCoreTitleBarHoverBrush") as SolidColorBrush)?.Color;
+        var pressed = (ResourceBrush("DisplayCoreTitleBarPressedBrush") as SolidColorBrush)?.Color;
+        var foreground = (ResourceBrush("DisplayCoreTitleBarForegroundBrush") as SolidColorBrush)?.Color;
+        var titleBar = AppWindow.TitleBar;
+        titleBar.BackgroundColor = titleBar.InactiveBackgroundColor = background;
+        titleBar.ForegroundColor = titleBar.InactiveForegroundColor = foreground;
+        titleBar.ButtonBackgroundColor = titleBar.ButtonInactiveBackgroundColor = background;
+        titleBar.ButtonForegroundColor = titleBar.ButtonInactiveForegroundColor = foreground;
+        titleBar.ButtonHoverBackgroundColor = hover;
+        titleBar.ButtonPressedBackgroundColor = pressed;
+        titleBar.ButtonHoverForegroundColor = titleBar.ButtonPressedForegroundColor = foreground;
     }
     private void ShowMessage(string title, string message, InfoBarSeverity severity)
     {
@@ -483,10 +712,49 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
 
         _toastVersion++;
         ToastHost.Visibility = Visibility.Collapsed;
+        var signature = TransientBannerPresentation.Signature(title, message, (int)severity);
+        if (MessageBar.IsOpen && string.Equals(_bannerSignature, signature, StringComparison.Ordinal)) return;
+        var version = ++_bannerVersion;
+        _bannerSignature = signature;
         MessageBar.Title = title;
         MessageBar.Message = message;
         MessageBar.Severity = severity;
+        MessageBar.Opacity = 1;
         MessageBar.IsOpen = true;
+        _ = DismissMessageAsync(version);
+    }
+
+    private void MessageBarClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _bannerVersion++;
+        _bannerSignature = null;
+        MessageBar.Opacity = 1;
+    }
+
+    private async Task DismissMessageAsync(int version)
+    {
+        try
+        {
+            var animationsEnabled = new UISettings().AnimationsEnabled;
+            await Task.Delay(animationsEnabled
+                ? TransientBannerPresentation.FullyVisibleDuration
+                : TransientBannerPresentation.TotalDuration, _lifetime.Token);
+            if (_closed || version != _bannerVersion || !MessageBar.IsOpen) return;
+            if (animationsEnabled)
+            {
+                var timer = Stopwatch.StartNew();
+                while (!_closed && version == _bannerVersion && MessageBar.IsOpen)
+                {
+                    var progress = Math.Min(1,
+                        timer.Elapsed.TotalMilliseconds / TransientBannerPresentation.FadeOutDuration.TotalMilliseconds);
+                    MessageBar.Opacity = 1 - progress;
+                    if (progress >= 1) break;
+                    await Task.Delay(16, _lifetime.Token);
+                }
+            }
+            if (!_closed && version == _bannerVersion) MessageBar.IsOpen = false;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
     }
 
     private async Task ShowTransientToastAsync(string message)
@@ -530,7 +798,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     }
     private void OnClosed(object sender, WindowEventArgs args)
     {
-        _closed = true; _toastVersion++; _relativeTimer.Stop(); _lifetime.Cancel();
+        _closed = true; _toastVersion++; _bannerVersion++; _relativeTimer.Stop(); _lifetime.Cancel();
+        StopThemeToggleAnimation();
         DetachWheelRouting();
         _windowSizeGuard.Dispose();
         if (_discovery is not null) { _discovery.DisplaysChanged -= OnDisplaysChanged; _discovery.Dispose(); }

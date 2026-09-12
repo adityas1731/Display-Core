@@ -2,6 +2,7 @@ using DisplayCore.Application.Wallpapers;
 using DisplayCore.Application.Presentation;
 using DisplayCore.Core.Displays;
 using DisplayCore.Core.Wallpapers;
+using DisplayCore.Platform.Windows;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -15,14 +16,17 @@ public sealed partial class MainWindow
 {
     private bool _wallpaperPanelOpen;
     private double _wallpaperTileWidth = 210;
-    private readonly WallpaperLibrarySelection _wallpaperLibrarySelection = new();
+    private readonly WallpaperInteractionState _wallpaperInteraction = new();
+    private readonly HashSet<DisplayIdentity> _selectedWallpaperTargets = [];
+    private bool _wallpaperTargetsInitialized;
     private bool _removingWallpapers;
 
-    private async void ChangeWallpaperPanelClicked(object sender, RoutedEventArgs args) =>
-        await SetWallpaperPanelAsync(true);
-
-    private async void CloseWallpaperPanelClicked(object sender, RoutedEventArgs args) =>
+    private async void CloseWallpaperPanelClicked(object sender, RoutedEventArgs args)
+    {
+        _wallpaperInteraction.ClearApply();
+        UpdateWallpaperCardSelection();
         await SetWallpaperPanelAsync(false);
+    }
 
     private async Task SetWallpaperPanelAsync(bool open, bool animate = true)
     {
@@ -42,12 +46,13 @@ public sealed partial class MainWindow
         var transform = WallpaperAssignmentPanel.RenderTransform as TranslateTransform ?? new TranslateTransform();
         WallpaperAssignmentPanel.RenderTransform = transform;
         var useMotion = animate && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
+        var duration = open ? MotionPresentation.EnterDuration : MotionPresentation.ExitDuration;
         var timer = System.Diagnostics.Stopwatch.StartNew();
         do
         {
             if (_closed || _drawerVersions[WallpaperAssignmentPanel] != version) return;
-            var progress = useMotion ? Math.Min(1, timer.Elapsed.TotalMilliseconds / 220) : 1;
-            var eased = 1 - Math.Pow(1 - progress, 3);
+            var progress = useMotion ? Math.Min(1, timer.Elapsed.TotalMilliseconds / duration.TotalMilliseconds) : 1;
+            var eased = open ? MotionPresentation.EaseOut(progress) : MotionPresentation.EaseInOut(progress);
             WallpaperAssignmentColumn.Width = new GridLength(startWidth + (endWidth - startWidth) * eased);
             WallpaperAssignmentPanel.Opacity = open ? eased : 1 - eased;
             transform.X = open ? (1 - eased) * 28 : eased * 28;
@@ -63,47 +68,6 @@ public sealed partial class MainWindow
     private void RenderWallpapers()
     {
         RenderWallpaperLibrary();
-        WallpaperStateList.Children.Clear();
-        foreach (var display in _topology.Displays)
-        {
-            var row = new Grid { ColumnSpacing = 16 };
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            var text = new StackPanel { Spacing = 4 };
-            text.Children.Add(new TextBlock
-            {
-                Text = display.Name,
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyStrongTextStyle"]
-            });
-            text.Children.Add(new TextBlock
-            {
-                Text = display.WallpaperFileName ?? "No confirmed image",
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyTextStyle"]
-            });
-            row.Children.Add(text);
-            var state = new Border
-            {
-                Background = ResourceBrush("DisplayCoreSurfaceSecondaryBrush"),
-                BorderBrush = ResourceBrush("DisplayCoreBorderBrush"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(8, 3, 8, 3),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
-                {
-                    Text = display.WallpaperState ?? "Unavailable",
-                    Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataTextStyle"]
-                }
-            };
-            Grid.SetColumn(state, 1);
-            row.Children.Add(state);
-            WallpaperStateList.Children.Add(new Border
-            {
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSurfaceStyle"],
-                Padding = new Thickness(12, 10, 12, 10),
-                Child = row
-            });
-        }
     }
 
     private async Task LoadWallpaperLibraryAsync()
@@ -115,9 +79,10 @@ public sealed partial class MainWindow
             if (!_closed) RenderWallpapers();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (WallpaperLibraryException exception)
+        catch (WallpaperLibraryException)
         {
-            if (!_closed) ShowMessage("Wallpaper library unavailable", exception.Message, InfoBarSeverity.Warning);
+            if (!_closed) ShowMessage("Wallpaper library unavailable",
+                "Your saved wallpaper library couldn't be loaded right now.", InfoBarSeverity.Warning);
         }
     }
 
@@ -133,33 +98,27 @@ public sealed partial class MainWindow
         };
         var items = _wallpaperLibrary.Search(WallpaperSearch.Text, filter);
         var libraryIds = _wallpaperLibrary.Items.Select(item => item.Item.Id).ToHashSet();
-        foreach (var removed in _wallpaperLibrarySelection.Selected.Where(id => !libraryIds.Contains(id)).ToArray())
-            _wallpaperLibrarySelection.Toggle(removed);
-        if (_selectedWallpaperId is { } selected && items.All(item => item.Item.Id != selected))
-            _selectedWallpaperId = null;
+        foreach (var removed in _wallpaperInteraction.Removal.Selected.Where(id => !libraryIds.Contains(id)).ToArray())
+            _wallpaperInteraction.Removal.Toggle(removed);
+        if (_wallpaperInteraction.ApplySelection is { } selected && !libraryIds.Contains(selected))
+        {
+            _wallpaperInteraction.ClearApply();
+            if (_wallpaperPanelOpen) _ = SetWallpaperPanelAsync(false);
+        }
         WallpaperGallery.Items.Clear();
         foreach (var entry in items) WallpaperGallery.Items.Add(CreateWallpaperCard(entry));
         WallpaperEmptyText.Text = _wallpaperLibrary.Items.Count == 0
             ? "Import wallpaper files to build your local library."
             : "No imported wallpapers match this search.";
         WallpaperEmptyText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        WallpaperDefaultToolbar.Visibility = _wallpaperLibrarySelection.IsActive
-            ? Visibility.Collapsed : Visibility.Visible;
-        WallpaperSelectionToolbar.Visibility = _wallpaperLibrarySelection.IsActive
-            ? Visibility.Visible : Visibility.Collapsed;
-        SelectWallpapersButton.IsEnabled = libraryIds.Count > 0;
-        var selectionCount = _wallpaperLibrarySelection.Selected.Count;
-        WallpaperSelectionCount.Text = $"{selectionCount} selected";
-        DeleteSelectedWallpapersButton.IsEnabled = selectionCount > 0 && !_removingWallpapers;
+        UpdateWallpaperRemovalPresentation();
         RenderWallpaperTargets();
         RenderSelectedWallpaper();
     }
 
-    private Button CreateWallpaperCard(WallpaperLibraryEntry entry)
+    private FrameworkElement CreateWallpaperCard(WallpaperLibraryEntry entry)
     {
-        var selectedForApply = entry.Item.Id == _selectedWallpaperId;
-        var selectedForRemoval = _wallpaperLibrarySelection.Selected.Contains(entry.Item.Id);
-        var selected = _wallpaperLibrarySelection.IsActive ? selectedForRemoval : selectedForApply;
+        var selectedForRemoval = _wallpaperInteraction.Removal.Selected.Contains(entry.Item.Id);
         var content = new Grid { RowSpacing = 7, Margin = new Thickness(2) };
         content.RowDefinitions.Add(new() { Height = new GridLength(112) });
         content.RowDefinitions.Add(new() { Height = GridLength.Auto });
@@ -198,6 +157,7 @@ public sealed partial class MainWindow
         }
         content.Children.Add(new Border
         {
+            Tag = "WallpaperPreviewSurface",
             CornerRadius = new CornerRadius(6),
             Background = ResourceBrush("DisplayCoreDisplaySurfaceBrush"),
             Child = preview
@@ -217,124 +177,200 @@ public sealed partial class MainWindow
         };
         Grid.SetRow(details, 2);
         content.Children.Add(details);
-        if (_wallpaperLibrarySelection.IsActive)
-        {
-            var check = new Border
-            {
-                Width = 24,
-                Height = 24,
-                Margin = new Thickness(0, 6, 6, 0),
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Top,
-                CornerRadius = new CornerRadius(12),
-                Background = ResourceBrush(selectedForRemoval
-                    ? "DisplayCoreAccentBrush" : "DisplayCoreSurfaceSecondaryBrush"),
-                BorderBrush = ResourceBrush(selectedForRemoval
-                    ? "DisplayCoreAccentBorderBrush" : "DisplayCoreBorderBrush"),
-                BorderThickness = new Thickness(1),
-                Child = new FontIcon
-                {
-                    Glyph = selectedForRemoval ? "\uE73E" : string.Empty,
-                    FontSize = 11,
-                    Foreground = ResourceBrush(selectedForRemoval
-                        ? "DisplayCoreSegmentSelectedTextBrush" : "DisplayCoreTextSecondaryBrush")
-                }
-            };
-            Grid.SetRowSpan(check, 3);
-            content.Children.Add(check);
-        }
         var button = new Button
         {
             Tag = entry.Item.Id,
-            Width = Math.Max(160, _wallpaperTileWidth - 12),
-            Height = 204,
-            Margin = new Thickness(0, 0, 10, 10),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
             Padding = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
-            Background = ResourceBrush(selected ? "DisplayCoreAccentSoftBrush" : "DisplayCoreSurfaceBrush"),
-            BorderBrush = ResourceBrush(selected ? "DisplayCoreAccentBorderBrush" : "DisplayCoreBorderBrush"),
-            BorderThickness = new Thickness(selected ? 2 : 1),
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources[
+                entry.Item.Id == _wallpaperInteraction.ApplySelection
+                    ? "DisplayCoreWallpaperTileSelectedButtonStyle"
+                    : "DisplayCoreWallpaperTileButtonStyle"],
             Content = content
         };
         content.Padding = new Thickness(8);
         button.Click += WallpaperSelectedClicked;
         AutomationProperties.SetName(button, $"{entry.Item.FileName}, {entry.Item.Width} by {entry.Item.Height}, "
-            + (entry.IsAvailable ? "available" : "unavailable") + (selected ? ", selected" : string.Empty));
-        return button;
+            + (entry.IsAvailable ? "available" : "unavailable"));
+        var selector = new Button
+        {
+            Tag = entry.Item.Id,
+            Width = WallpaperSelectionPresentation.SelectorSize,
+            Height = WallpaperSelectionPresentation.SelectorSize,
+            MinWidth = WallpaperSelectionPresentation.SelectorSize,
+            MinHeight = WallpaperSelectionPresentation.SelectorSize,
+            CornerRadius = new CornerRadius(WallpaperSelectionPresentation.SelectorCornerRadius),
+            Padding = new Thickness(0),
+            Margin = new Thickness(0, WallpaperSelectionPresentation.SelectorInset,
+                WallpaperSelectionPresentation.SelectorInset, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources[selectedForRemoval
+                ? "DisplayCoreWallpaperSelectionCheckedButtonStyle"
+                : "DisplayCoreWallpaperSelectionButtonStyle"],
+            Content = new FontIcon
+            {
+                Glyph = selectedForRemoval ? "\uE73E" : string.Empty,
+                FontSize = 11
+            }
+        };
+        selector.Click += WallpaperSelectionClicked;
+        AutomationProperties.SetName(selector, selectedForRemoval
+            ? $"Deselect {entry.Item.FileName}" : $"Select {entry.Item.FileName} for removal");
+        ToolTipService.SetToolTip(selector, selectedForRemoval ? "Deselect" : "Select");
+        return new Grid
+        {
+            Tag = entry.Item.Id,
+            Width = Math.Max(160, _wallpaperTileWidth - 12),
+            Height = 204,
+            Margin = new Thickness(0, 0, 10, 10),
+            Children = { button, selector }
+        };
     }
 
     private void RenderWallpaperTargets()
     {
-        var known = _topology.KnownDisplays
-            .Select(display => (Identity: display.Identity, Name: display.Name,
-                IsAvailable: _topology.Displays.Any(current => current.Identity == display.Identity)))
-            .Concat(_topology.Displays.Where(display => display.Identity is not null
-                    && _topology.KnownDisplays.All(knownDisplay => knownDisplay.Identity != display.Identity))
-                .Select(display => (Identity: display.Identity!.Value, Name: display.Name, IsAvailable: true)))
-            .OrderBy(display => display.Name, StringComparer.OrdinalIgnoreCase).ToArray();
-        if (_selectedWallpaperTarget is not { } selected
-            || known.All(display => display.Identity != selected))
-            _selectedWallpaperTarget = _topology.Displays.FirstOrDefault(display => display.IsPrimary)?.Identity
-                ?? (known.FirstOrDefault(display => display.IsAvailable) is var first && first.Identity.Value != Guid.Empty
-                    ? first.Identity : null);
-        _updatingWallpaperUi = true;
-        WallpaperTargetDisplay.Items.Clear();
-        foreach (var display in known)
+        var connected = _topology.Displays
+            .Where(display => display.Identity is not null && display.IsActive)
+            .OrderByDescending(display => display.IsPrimary)
+            .ThenBy(display => display.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        _selectedWallpaperTargets.RemoveWhere(identity =>
+            connected.All(display => display.Identity != identity));
+        if (!_wallpaperTargetsInitialized)
         {
-            var item = new ComboBoxItem
+            var preferred = connected.FirstOrDefault(display =>
+                    display.Identity == _selectedWallpaperTarget)
+                ?? connected.FirstOrDefault(display => display.Identity == _topology.SelectedIdentity)
+                ?? connected.FirstOrDefault(display => display.IsPrimary)
+                ?? connected.FirstOrDefault();
+            if (preferred?.Identity is { } identity)
+                _selectedWallpaperTargets.Add(identity);
+            _wallpaperTargetsInitialized = true;
+        }
+        _updatingWallpaperUi = true;
+        WallpaperTargetList.Children.Clear();
+        foreach (var display in connected)
+        {
+            var identity = display.Identity!.Value;
+            var target = new CheckBox
             {
-                Content = display.Name + (display.IsAvailable ? string.Empty : " — disconnected"),
-                Tag = display.Identity
+                Content = display.Name + (display.IsPrimary ? " (Primary)" : string.Empty),
+                Tag = identity,
+                IsChecked = _selectedWallpaperTargets.Contains(identity)
             };
-            WallpaperTargetDisplay.Items.Add(item);
-            if (display.Identity == _selectedWallpaperTarget) WallpaperTargetDisplay.SelectedItem = item;
+            target.Checked += WallpaperTargetChanged;
+            target.Unchecked += WallpaperTargetChanged;
+            WallpaperTargetList.Children.Add(target);
         }
         _updatingWallpaperUi = false;
     }
 
     private void RenderSelectedWallpaper()
     {
-        var entry = _selectedWallpaperId is { } id ? _wallpaperLibrary?.Find(id) : null;
-        SelectedWallpaperPreview.Source = entry is null ? null : WallpaperImageSourceCache.Get(entry.Path, 300);
-        SelectedWallpaperName.Text = entry?.FileName ?? "Select an image";
+        var entry = _wallpaperInteraction.ApplySelection is { } id ? _wallpaperLibrary?.Find(id) : null;
+        var available = entry is not null
+            && _wallpaperLibrary?.Items.SingleOrDefault(item => item.Item.Id == entry.Id)?.IsAvailable == true;
+        SelectedWallpaperPreview.Source = available
+            ? WallpaperImageSourceCache.Get(entry!.Path, 512) : null;
+        SelectedWallpaperName.Text = entry?.FileName ?? string.Empty;
+        var fileSize = available ? TryGetWallpaperFileSize(entry!.Path) : null;
         SelectedWallpaperDetails.Text = entry is null ? string.Empty
-            : $"{entry.Width} × {entry.Height} · {entry.Orientation}";
+            : $"{entry.Width} × {entry.Height} · {entry.Orientation} · {FormatWallpaperFileSize(fileSize)}";
+        WallpaperInfoResolution.Text = entry is null ? "—" : $"{entry.Width} × {entry.Height}";
+        WallpaperInfoOrientation.Text = entry?.Orientation.ToString() ?? "—";
+        WallpaperInfoFileSize.Text = FormatWallpaperFileSize(fileSize);
+        WallpaperInfoImported.Text = entry?.ImportedAt.ToLocalTime().ToString("g") ?? "—";
         ApplyWallpaperButton.IsEnabled = !_applyingWallpaper && entry is not null
-            && _wallpaperLibrary?.Items.SingleOrDefault(item => item.Item.Id == entry.Id)?.IsAvailable == true
-            && _selectedWallpaperTarget is { } target && _lastSnapshot?.Displays.Any(display =>
-                display.Identity?.Id == target && WallpaperReconciliationService.IsEligible(display)) == true;
+            && available && _selectedWallpaperTargets.Count > 0
+            && _selectedWallpaperTargets.All(target => _lastSnapshot?.Displays.Any(display =>
+                display.Identity?.Id == target && WallpaperReconciliationService.IsEligible(display)) == true);
     }
 
-    private void WallpaperSelectedClicked(object sender, RoutedEventArgs args)
+    private async void WallpaperSelectedClicked(object sender, RoutedEventArgs args)
     {
         if (sender is not Button { Tag: Guid id }) return;
-        if (_wallpaperLibrarySelection.IsActive)
-        {
-            _wallpaperLibrarySelection.Toggle(id);
-            RenderWallpaperLibrary();
-            return;
-        }
-        _selectedWallpaperId = id;
-        RenderWallpapers();
+        _wallpaperInteraction.SelectForApply(id);
+        if (_selectedWallpaperTargets.Count == 0) RenderWallpaperTargets();
+        UpdateWallpaperCardSelection();
+        RenderSelectedWallpaper();
+        if (!_wallpaperPanelOpen) await SetWallpaperPanelAsync(true);
     }
 
-    private void SelectWallpapersClicked(object sender, RoutedEventArgs args)
+    private void WallpaperSelectionClicked(object sender, RoutedEventArgs args)
     {
-        _wallpaperLibrarySelection.Begin();
-        RenderWallpaperLibrary();
+        if (sender is not Button { Tag: Guid id }) return;
+        if (!_wallpaperInteraction.Removal.IsActive) _wallpaperInteraction.Removal.Begin();
+        _wallpaperInteraction.Removal.Toggle(id);
+        UpdateWallpaperRemovalPresentation();
     }
 
     private void CancelWallpaperSelectionClicked(object sender, RoutedEventArgs args)
     {
-        _wallpaperLibrarySelection.Cancel();
-        RenderWallpaperLibrary();
+        _wallpaperInteraction.Removal.Cancel();
+        UpdateWallpaperRemovalPresentation();
+    }
+
+    private void UpdateWallpaperCardSelection()
+    {
+        foreach (var card in WallpaperGallery.Items.OfType<Grid>())
+        {
+            if (card.Children.FirstOrDefault() is not Button body || card.Tag is not Guid id) continue;
+            body.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources[
+                id == _wallpaperInteraction.ApplySelection
+                    ? "DisplayCoreWallpaperTileSelectedButtonStyle"
+                    : "DisplayCoreWallpaperTileButtonStyle"];
+        }
+    }
+
+    private void RefreshWallpaperThemes()
+    {
+        foreach (var card in WallpaperGallery.Items.OfType<Grid>())
+        {
+            if (card.Children.FirstOrDefault() is not Button { Content: Grid content } body)
+                continue;
+            body.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources[
+                card.Tag is Guid id && id == _wallpaperInteraction.ApplySelection
+                    ? "DisplayCoreWallpaperTileSelectedButtonStyle"
+                    : "DisplayCoreWallpaperTileButtonStyle"];
+            if (content.Children.FirstOrDefault() is Border { Tag: "WallpaperPreviewSurface" } preview)
+            {
+                preview.Background = ResourceBrush("DisplayCoreDisplaySurfaceBrush");
+                if (preview.Child is Grid unavailable)
+                    unavailable.Background = ResourceBrush("DisplayCoreSurfaceSecondaryBrush");
+            }
+        }
+        UpdateWallpaperRemovalPresentation();
+    }
+
+    private void UpdateWallpaperRemovalPresentation()
+    {
+        var count = _wallpaperInteraction.Removal.Selected.Count;
+        WallpaperRemovalToolbar.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        WallpaperSelectionCount.Text = count == 1 ? "1 selected" : $"{count} selected";
+        DeleteSelectedWallpapersButton.IsEnabled = !_removingWallpapers && count > 0;
+        foreach (var card in WallpaperGallery.Items.OfType<Grid>())
+        {
+            if (card.Children.Count < 2 || card.Children[1] is not Button selector
+                || card.Tag is not Guid id) continue;
+            var selected = _wallpaperInteraction.Removal.Selected.Contains(id);
+            selector.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources[selected
+                ? "DisplayCoreWallpaperSelectionCheckedButtonStyle"
+                : "DisplayCoreWallpaperSelectionButtonStyle"];
+            selector.Content = new FontIcon { Glyph = selected ? "\uE73E" : string.Empty, FontSize = 11 };
+            AutomationProperties.SetName(selector, selected
+                ? "Deselect wallpaper" : "Select wallpaper for removal");
+            ToolTipService.SetToolTip(selector, selected ? "Deselect" : "Select for removal");
+        }
     }
 
     private async void DeleteSelectedWallpapersClicked(object sender, RoutedEventArgs args)
     {
         if (_wallpaperLibrary is null || _removingWallpapers) return;
-        var ids = _wallpaperLibrarySelection.Selected.ToArray();
+        var ids = _wallpaperInteraction.Removal.Selected.ToArray();
         if (ids.Length == 0) return;
         var title = ids.Length == 1 ? "Remove wallpaper?" : $"Remove {ids.Length} wallpapers?";
         if (!await ConfirmWallpaperRemovalAsync(title, ids.Length)) return;
@@ -346,14 +382,19 @@ public sealed partial class MainWindow
             await AnimateWallpaperRemovalAsync(ids);
             await _wallpaperLibrary.RemoveAsync(ids, _lifetime.Token);
             foreach (var item in removedItems) WallpaperImageSourceCache.Invalidate(item!.Path);
-            if (_selectedWallpaperId is { } selected && ids.Contains(selected)) _selectedWallpaperId = null;
-            _wallpaperLibrarySelection.Cancel();
+            if (_wallpaperInteraction.ApplySelection is { } selected && ids.Contains(selected))
+            {
+                _wallpaperInteraction.ClearApply();
+                await SetWallpaperPanelAsync(false);
+            }
+            _wallpaperInteraction.Removal.Cancel();
             RenderWallpapers();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (WallpaperLibraryException exception)
+        catch (WallpaperLibraryException)
         {
-            if (!_closed) ShowMessage("Unable to remove wallpapers", exception.Message, InfoBarSeverity.Error);
+            if (!_closed) ShowMessage("Couldn't remove wallpapers",
+                "DisplayCore couldn't update the wallpaper library.", InfoBarSeverity.Error);
         }
         finally
         {
@@ -383,8 +424,8 @@ public sealed partial class MainWindow
     private async Task AnimateWallpaperRemovalAsync(IReadOnlyCollection<Guid> ids)
     {
         if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) return;
-        var cards = WallpaperGallery.Items.OfType<Button>()
-            .Where(button => button.Tag is Guid id && ids.Contains(id)).ToArray();
+        var cards = WallpaperGallery.Items.OfType<FrameworkElement>()
+            .Where(card => card.Tag is Guid id && ids.Contains(id)).ToArray();
         if (cards.Length == 0) return;
         foreach (var card in cards)
         {
@@ -410,11 +451,13 @@ public sealed partial class MainWindow
     private void WallpaperSearchChanged(object sender, TextChangedEventArgs args) => RenderWallpaperLibrary();
     private void WallpaperOrientationChanged(object sender, SelectionChangedEventArgs args) => RenderWallpaperLibrary();
 
-    private void WallpaperTargetChanged(object sender, SelectionChangedEventArgs args)
+    private void WallpaperTargetChanged(object sender, RoutedEventArgs args)
     {
-        if (_updatingWallpaperUi) return;
-        _selectedWallpaperTarget = WallpaperTargetDisplay.SelectedItem is ComboBoxItem { Tag: DisplayIdentity id }
-            ? id : null;
+        if (_updatingWallpaperUi || sender is not CheckBox { Tag: DisplayIdentity id } target) return;
+        if (target.IsChecked == true) _selectedWallpaperTargets.Add(id);
+        else _selectedWallpaperTargets.Remove(id);
+        _selectedWallpaperTarget = _selectedWallpaperTargets.Count > 0
+            ? _selectedWallpaperTargets.First() : null;
         RenderSelectedWallpaper();
     }
 
@@ -431,8 +474,8 @@ public sealed partial class MainWindow
             if (selected.Count > 0) await ImportWallpapersAsync(selected.Select(file => file.Path));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception)
-        { if (!_closed) ShowMessage("Unable to import wallpapers", exception.Message, InfoBarSeverity.Error); }
+        catch (Exception)
+        { if (!_closed) ShowMessage("Couldn't import wallpapers", "The selected images couldn't be added.", InfoBarSeverity.Error); }
     }
 
     private async void ImportWallpaperFolderClicked(object sender, RoutedEventArgs args)
@@ -450,10 +493,10 @@ public sealed partial class MainWindow
             RenderWallpapers();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (WallpaperLibraryException exception)
-        { if (!_closed) ShowMessage("Unable to import folder", exception.Message, InfoBarSeverity.Error); }
-        catch (Exception exception)
-        { if (!_closed) ShowMessage("Unable to import folder", exception.Message, InfoBarSeverity.Error); }
+        catch (WallpaperLibraryException)
+        { if (!_closed) ShowMessage("Couldn't import that folder", "No wallpaper files were added.", InfoBarSeverity.Error); }
+        catch (Exception)
+        { if (!_closed) ShowMessage("Couldn't import that folder", "No wallpaper files were added.", InfoBarSeverity.Error); }
     }
 
     private async Task ImportWallpapersAsync(IEnumerable<string> paths)
@@ -466,8 +509,8 @@ public sealed partial class MainWindow
             RenderWallpapers();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (WallpaperLibraryException exception)
-        { if (!_closed) ShowMessage("Unable to import wallpapers", exception.Message, InfoBarSeverity.Error); }
+        catch (WallpaperLibraryException)
+        { if (!_closed) ShowMessage("Couldn't import wallpapers", "The selected images couldn't be added.", InfoBarSeverity.Error); }
     }
 
     private void ShowWallpaperImportResult(WallpaperImportResult result)
@@ -484,27 +527,54 @@ public sealed partial class MainWindow
     private async void ApplyWallpaperClicked(object sender, RoutedEventArgs args)
     {
         if (_wallpaperApply is null || _wallpaperLibrary is null || _lastSnapshot is null
-            || _selectedWallpaperId is not { } imageId || _selectedWallpaperTarget is not { } target) return;
+            || _wallpaperInteraction.ApplySelection is not { } imageId || _selectedWallpaperTargets.Count == 0) return;
         var image = _wallpaperLibrary.Find(imageId);
         if (image is null) return;
         _applyingWallpaper = true;
         RenderSelectedWallpaper();
         try
         {
-            var result = await _wallpaperApply.ApplyAsync(target, image, _lastSnapshot, _lifetime.Token);
+            var targets = _selectedWallpaperTargets.ToArray();
+            var result = await _wallpaperApply.ApplyManyAsync(targets, image, _lastSnapshot, _lifetime.Token);
             if (_closed) return;
-            ShowMessage(result.Succeeded ? "Wallpaper applied" : "Unable to apply wallpaper", result.Message,
-                result.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error);
-            if (result.Succeeded) await RefreshAsync();
+            var failed = result.Results.Where(item => !item.Succeeded).ToArray();
+            var message = result.Succeeded
+                ? result.Results.Count == 1 ? result.Results[0].Message
+                    : $"Wallpaper applied to {result.SucceededCount} displays."
+                : result.SucceededCount > 0
+                    ? $"Wallpaper applied to {result.SucceededCount} display{(result.SucceededCount == 1 ? "" : "s")}, but {failed.Length} could not be updated. {failed[0].Message}"
+                    : failed.FirstOrDefault()?.Message ?? "Windows couldn't complete that change.";
+            ShowMessage(result.Succeeded ? "Wallpaper applied"
+                    : result.SucceededCount > 0 ? "Wallpaper partly applied" : "Couldn't apply wallpaper",
+                message, result.Succeeded ? InfoBarSeverity.Success
+                    : result.SucceededCount > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Error);
+            if (result.SucceededCount > 0) await RefreshAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception exception)
-        { if (!_closed) ShowMessage("Unable to apply wallpaper", exception.Message, InfoBarSeverity.Error); }
+        catch (Exception)
+        { if (!_closed) ShowMessage("Couldn't apply wallpaper", "Windows couldn't complete that change.", InfoBarSeverity.Error); }
         finally
         {
             _applyingWallpaper = false;
             if (!_closed) RenderSelectedWallpaper();
         }
+    }
+
+    private async void WallpaperWindowsSettingsClicked(object sender, RoutedEventArgs args) =>
+        await ShellActionAsync(WindowsShell.OpenWallpaperSettingsAsync);
+
+    private static long? TryGetWallpaperFileSize(string path)
+    {
+        try { return File.Exists(path) ? new FileInfo(path).Length : null; }
+        catch (Exception) { return null; }
+    }
+
+    private static string FormatWallpaperFileSize(long? bytes)
+    {
+        if (bytes is null || bytes < 0) return "Unavailable";
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024d:0.#} KB";
+        return $"{bytes / (1024d * 1024d):0.#} MB";
     }
 
 
@@ -526,7 +596,7 @@ public sealed partial class MainWindow
             panel.ItemWidth = layout.ItemWidth;
             panel.ItemHeight = 216;
         }
-        foreach (var button in WallpaperGallery.Items.OfType<Button>())
-            button.Width = Math.Max(160, layout.ItemWidth - 12);
+        foreach (var item in WallpaperGallery.Items.OfType<FrameworkElement>())
+            item.Width = Math.Max(160, layout.ItemWidth - 12);
     }
 }

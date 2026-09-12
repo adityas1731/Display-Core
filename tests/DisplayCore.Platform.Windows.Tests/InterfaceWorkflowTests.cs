@@ -127,6 +127,53 @@ public sealed class InterfaceWorkflowTests
             TransientToastPresentation.Message("Wallpaper applied", "Display 2"));
         Assert.AreEqual(TimeSpan.FromSeconds(4), TransientToastPresentation.TotalDuration);
     }
+
+    [TestMethod]
+    public void Transient_warning_banner_remains_readable_then_fades_by_ten_seconds()
+    {
+        Assert.AreEqual(TimeSpan.FromSeconds(9), TransientBannerPresentation.FullyVisibleDuration);
+        Assert.AreEqual(TimeSpan.FromSeconds(1), TransientBannerPresentation.FadeOutDuration);
+        Assert.AreEqual(TimeSpan.FromSeconds(10), TransientBannerPresentation.TotalDuration);
+        Assert.AreEqual(
+            TransientBannerPresentation.Signature("Profile unavailable", "Display missing", 2),
+            TransientBannerPresentation.Signature("Profile unavailable", "Display missing", 2));
+        Assert.AreNotEqual(
+            TransientBannerPresentation.Signature("Profile unavailable", "Display missing", 2),
+            TransientBannerPresentation.Signature("Profile unavailable", "Another display", 2));
+    }
+
+    [TestMethod]
+    public void Shared_motion_policy_is_restrained_and_monotonic()
+    {
+        Assert.AreEqual(TimeSpan.FromMilliseconds(220), MotionPresentation.EnterDuration);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(180), MotionPresentation.ExitDuration);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(180), MotionPresentation.PageDuration);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(160), MotionPresentation.StateDuration);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(200), MotionPresentation.ThemeDuration);
+        Assert.AreEqual(8, MotionPresentation.PageOffset);
+        Assert.AreEqual(0, MotionPresentation.EaseOut(0), .001);
+        Assert.AreEqual(1, MotionPresentation.EaseOut(1), .001);
+        Assert.IsTrue(MotionPresentation.EaseOut(.5) > .5);
+        Assert.AreEqual(0, MotionPresentation.EaseInOut(0), .001);
+        Assert.AreEqual(1, MotionPresentation.EaseInOut(1), .001);
+    }
+
+    [TestMethod]
+    public void Profile_apply_feedback_uses_known_missing_display_names_without_diagnostics()
+    {
+        var one = ProfileCommandFeedbackPresentation.Create("All 3", ProfileApplyStatus.Unavailable,
+            ["Odyssey"]);
+        Assert.AreEqual("Can't apply “All 3”", one!.Title);
+        Assert.AreEqual("Odyssey isn't connected right now.", one.Message);
+
+        var two = ProfileCommandFeedbackPresentation.Create("All 3", ProfileApplyStatus.Unavailable,
+            ["Odyssey", "Vertical"]);
+        Assert.AreEqual("2 displays in this profile aren't connected.", two!.Message);
+
+        var unresolved = ProfileCommandFeedbackPresentation.Create("All 3", ProfileApplyStatus.Ambiguous,
+            ["Odyssey"]);
+        Assert.AreEqual("One of the displays in this profile isn't connected.", unresolved!.Message);
+    }
     [DataTestMethod]
     [DataRow(0d, 180d)]
     [DataRow(300d, 148d)]
@@ -143,6 +190,10 @@ public sealed class InterfaceWorkflowTests
     [DataRow(1200d, 420d)]
     public void Profiles_page_preview_width_scales_proportionally_within_bounds(double available, double expected) =>
         Assert.AreEqual(expected, ProfilePreviewPresentation.ProfilesWidth(available), .001);
+
+    [TestMethod]
+    public void Profile_rows_keep_actions_within_a_bounded_readable_content_width() =>
+        Assert.AreEqual(1080, ProfilePreviewPresentation.ProfilesRowMaximumWidth);
 
     [DataTestMethod]
     [DataRow(180, 256)]
@@ -187,6 +238,20 @@ public sealed class InterfaceWorkflowTests
         Assert.AreEqual(0, top);
         Assert.IsFalse(ScrollRouting.TryGetTargetOffset(500, 500, -120, out var bottom));
         Assert.AreEqual(500, bottom);
+    }
+
+    [TestMethod]
+    public void Routed_wheel_fallback_is_suppressed_after_native_scroll_moves_the_host()
+    {
+        Assert.IsFalse(ScrollRouting.TryGetFallbackTarget(100, 124, 500, -120, out var target));
+        Assert.AreEqual(124, target);
+    }
+
+    [TestMethod]
+    public void Routed_wheel_fallback_preserves_accumulated_physical_wheel_delta()
+    {
+        Assert.IsTrue(ScrollRouting.TryGetFallbackTarget(100, 100, 500, -37, out var target));
+        Assert.AreEqual(137, target);
     }
 
     [TestMethod]
@@ -253,6 +318,13 @@ public sealed class InterfaceWorkflowTests
         Assert.AreEqual(expected, ContextPanelPresentation.WallpaperUsesOverlay(width));
 
     [DataTestMethod]
+    [DataRow(800d, 360d)]
+    [DataRow(1200d, 408d)]
+    [DataRow(1800d, 420d)]
+    public void Wallpaper_panel_width_is_restrained_and_bounded(double width, double expected) =>
+        Assert.AreEqual(expected, ContextPanelPresentation.WallpaperWidth(width), .001);
+
+    [DataTestMethod]
     [DataRow(700d, 3)]
     [DataRow(900d, 3)]
     [DataRow(1050d, 4)]
@@ -263,6 +335,13 @@ public sealed class InterfaceWorkflowTests
         var layout = WallpaperGalleryLayout.Measure(width);
         Assert.AreEqual(expectedColumns, layout.Columns);
         Assert.AreEqual(width / expectedColumns, layout.ItemWidth, .001);
+    }
+    [TestMethod]
+    public void Wallpaper_removal_selector_is_a_compact_rounded_square()
+    {
+        Assert.AreEqual(20, WallpaperSelectionPresentation.SelectorSize);
+        Assert.AreEqual(5, WallpaperSelectionPresentation.SelectorCornerRadius);
+        Assert.AreEqual(9, WallpaperSelectionPresentation.SelectorInset);
     }
     [TestMethod]
     public void Current_wallpaper_uses_native_observation_not_saved_intent()

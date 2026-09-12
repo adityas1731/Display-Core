@@ -28,7 +28,10 @@ public sealed class ProfileTopologyPreviewSurface : Canvas
 
     public ProfileTopologyPreviewSurface()
     {
-        SizeChanged += (_, _) => UpdateGeometry();
+        SizeChanged += (_, args) =>
+        {
+            UpdateGeometry();
+        };
         ActualThemeChanged += (_, _) => RefreshTheme();
     }
 
@@ -47,7 +50,8 @@ public sealed class ProfileTopologyPreviewSurface : Canvas
                     && wallpapers.GetValueOrDefault(identity).CurrentWallpaperAvailable
             }
         }).ToArray() ?? [];
-        if (_layout.SequenceEqual(next)) return;
+        var equivalent = _layout.SequenceEqual(next);
+        if (equivalent) return;
         _layout = next;
         RebuildContent();
     }

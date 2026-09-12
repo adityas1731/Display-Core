@@ -51,6 +51,45 @@ public sealed class HotkeyEditorTests
     }
 
     [TestMethod]
+    public async Task Availability_probe_uses_native_registration_without_persisting_a_binding()
+    {
+        var profile = Guid.NewGuid();
+        var store = new Store();
+        var registrar = new Registrar();
+        using var service = new HotkeyService(store, registrar);
+        await service.InitializeAsync([profile]);
+        var candidate = ApplyBinding(profile, 0x48);
+
+        var result = await service.CheckAvailabilityAsync(candidate);
+
+        Assert.IsTrue(result.Succeeded);
+        Assert.AreEqual(0, service.Bindings.Count);
+        Assert.AreEqual(0, store.Items.Count);
+        Assert.AreEqual(0, registrar.Items.Count);
+        CollectionAssert.Contains(registrar.Unregistered, candidate);
+    }
+
+    [TestMethod]
+    public async Task Availability_probe_reports_conflict_without_changing_existing_binding()
+    {
+        var profile = Guid.NewGuid();
+        var store = new Store();
+        var registrar = new Registrar();
+        using var service = new HotkeyService(store, registrar);
+        await service.InitializeAsync([profile]);
+        var existing = ApplyBinding(profile, 0x49);
+        await service.SetBindingAsync(existing);
+
+        var result = await service.CheckAvailabilityAsync(
+            ApplyBinding(profile, 0x49) with { Id = Guid.NewGuid() });
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(existing, service.Bindings.Single());
+        Assert.AreEqual(existing, store.Items.Single());
+        Assert.AreEqual(existing, registrar.Items.Single());
+    }
+
+    [TestMethod]
     public async Task Removing_profile_dependencies_unregisters_all_exact_bindings_and_retains_unrelated_actions()
     {
         var deleted = Guid.NewGuid(); var retained = Guid.NewGuid();
@@ -127,6 +166,209 @@ public sealed class HotkeyEditorTests
         Assert.AreEqual(z.Id, HotkeyNavigation.Step([z, a], a.Id, -1));
         Assert.IsNull(HotkeyNavigation.Step([], null, 1));
     }
+
+    [TestMethod]
+    public void Profile_context_selects_apply_binding_by_exact_profile_identity_only()
+    {
+        var profile = Guid.NewGuid();
+        var sameNameButDifferentIdentity = Guid.NewGuid();
+        var expected = ApplyBinding(profile, 0x45);
+        var unrelated = ApplyBinding(sameNameButDifferentIdentity, 0x46);
+        var global = Binding(0x47);
+
+        var result = HotkeyNavigation.ApplyBindingsForProfile([unrelated, global, expected], profile);
+
+        Assert.AreEqual(1, result.Count);
+        Assert.AreEqual(expected, result.Single());
+    }
+
+    [TestMethod]
+    public void Legacy_global_actions_remain_distinct_from_profile_specific_bindings()
+    {
+        Assert.IsFalse(HotkeyNavigation.IsGlobalAction(HotkeyAction.ApplyProfile));
+        foreach (var action in Enum.GetValues<HotkeyAction>().Where(action => action != HotkeyAction.ApplyProfile))
+            Assert.IsTrue(HotkeyNavigation.IsGlobalAction(action));
+    }
+
+    [TestMethod]
+    public void Registration_failure_presentation_is_friendly()
+    {
+        var availability = new HotkeyAvailability(HotkeyAvailabilityKind.RegistrationFailure);
+        Assert.AreEqual("Shortcut wasn't registered", HotkeyNavigation.AvailabilityTitle(availability));
+        Assert.AreEqual("Windows couldn't register this shortcut. Try again.",
+            HotkeyNavigation.AvailabilityMessage(Binding(0x75), availability, _ => null));
+    }
+
+    [TestMethod]
+    public void New_profile_hotkey_presentation_moves_from_optional_empty_state_to_keycaps_and_clear()
+    {
+        var profile = Guid.NewGuid();
+        var captured = ApplyBinding(profile, 0x78);
+
+        Assert.AreEqual("Press a shortcut", HotkeyNavigation.CaptureText(null));
+        Assert.IsFalse(HotkeyNavigation.HasShortcut(null));
+        Assert.AreEqual("Ctrl + Alt + F9", HotkeyNavigation.CaptureText(captured));
+        Assert.IsTrue(HotkeyNavigation.HasShortcut(captured));
+        Assert.AreEqual("Press a shortcut", HotkeyNavigation.CaptureText(null));
+    }
+
+    [TestMethod]
+    public void Edit_profile_hotkey_presentation_uses_set_change_and_persisted_remove_states()
+    {
+        var existing = ApplyBinding(Guid.NewGuid(), 0x79);
+
+        Assert.AreEqual("Set", HotkeyNavigation.EditorActionLabel(null));
+        Assert.AreEqual("Change", HotkeyNavigation.EditorActionLabel(existing));
+        Assert.IsTrue(HotkeyNavigation.HasShortcut(existing));
+        Assert.AreEqual("Set", HotkeyNavigation.EditorActionLabel(null));
+        Assert.IsFalse(HotkeyNavigation.HasShortcut(null));
+    }
+
+    [TestMethod]
+    public async Task Availability_distinguishes_available_internal_external_invalid_and_registration_failure()
+    {
+        var laptop = Guid.NewGuid();
+        var odyssey = Guid.NewGuid();
+        var store = new Store();
+        var registrar = new Registrar();
+        using var service = new HotkeyService(store, registrar);
+        await service.InitializeAsync([laptop, odyssey]);
+        var owner = ApplyBinding(laptop, 0x75);
+        await service.SetBindingAsync(owner);
+
+        var available = await service.CheckAvailabilityAsync(ApplyBinding(odyssey, 0x76));
+        Assert.AreEqual(HotkeyAvailabilityKind.Available, available.Availability.Kind);
+
+        var internalConflict = await service.CheckAvailabilityAsync(ApplyBinding(odyssey, 0x75));
+        Assert.AreEqual(HotkeyAvailabilityKind.InternalConflict, internalConflict.Availability.Kind);
+        Assert.AreEqual(owner.Id, internalConflict.Availability.OwningBindingId);
+        Assert.AreEqual(laptop, internalConflict.Availability.OwningProfileId);
+        Assert.AreEqual(HotkeyAction.ApplyProfile, internalConflict.Availability.OwningAction);
+
+        registrar.Results.Enqueue(new(false, "occupied", NativeHotkeyFailureKind.ExternalConflict));
+        var external = await service.CheckAvailabilityAsync(ApplyBinding(odyssey, 0x77));
+        Assert.AreEqual(HotkeyAvailabilityKind.ExternalConflict, external.Availability.Kind);
+        Assert.IsFalse(HotkeyNavigation.CanReplace(external.Availability));
+        Assert.IsTrue(HotkeyNavigation.CanRetry(external.Availability));
+        Assert.AreEqual("Shortcut unavailable", HotkeyNavigation.AvailabilityTitle(external.Availability));
+        Assert.AreEqual("Ctrl + Alt + F8 is already registered by another application or Windows.",
+            HotkeyNavigation.AvailabilityMessage(ApplyBinding(odyssey, 0x77),
+                external.Availability, _ => null));
+
+        var invalid = await service.CheckAvailabilityAsync(
+            ApplyBinding(odyssey, 0x78) with { Modifiers = HotkeyModifiers.None });
+        Assert.AreEqual(HotkeyAvailabilityKind.InvalidShortcut, invalid.Availability.Kind);
+
+        registrar.Results.Enqueue(new(false, "native failure"));
+        var registrationFailure = await service.CheckAvailabilityAsync(ApplyBinding(odyssey, 0x79));
+        Assert.AreEqual(HotkeyAvailabilityKind.RegistrationFailure,
+            registrationFailure.Availability.Kind);
+    }
+
+    [TestMethod]
+    public async Task Same_binding_does_not_conflict_with_itself_or_repeat_native_registration()
+    {
+        var profile = Guid.NewGuid();
+        var registrar = new Registrar();
+        using var service = new HotkeyService(new Store(), registrar);
+        await service.InitializeAsync([profile]);
+        var binding = ApplyBinding(profile, 0x41);
+        await service.SetBindingAsync(binding);
+        var registerCalls = registrar.RegisterCalls;
+
+        var unchanged = await service.CheckAvailabilityAsync(binding);
+
+        Assert.IsTrue(unchanged.Succeeded);
+        Assert.AreEqual(registerCalls, registrar.RegisterCalls,
+            "An active binding must not probe native registration against itself.");
+    }
+
+    [TestMethod]
+    public void Internal_conflict_identifies_friendly_profile_owner_without_exposing_ids()
+    {
+        var laptop = Guid.NewGuid();
+        var owner = ApplyBinding(laptop, 0x74);
+        var availability = new HotkeyAvailability(HotkeyAvailabilityKind.InternalConflict,
+            owner.Id, owner.ProfileId, owner.Action);
+
+        var message = HotkeyNavigation.AvailabilityMessage(
+            ApplyBinding(Guid.NewGuid(), 0x74), availability,
+            id => id == laptop ? "Laptop" : null);
+
+        Assert.AreEqual("Ctrl + Alt + F5 is currently used by “Laptop”.", message);
+        Assert.IsTrue(HotkeyNavigation.CanReplace(availability));
+        Assert.IsFalse(message.Contains(laptop.ToString(), StringComparison.OrdinalIgnoreCase));
+    }
+
+    [TestMethod]
+    public async Task Replace_assignment_moves_exact_binding_owner_transactionally()
+    {
+        var laptop = Guid.NewGuid();
+        var odyssey = Guid.NewGuid();
+        var store = new Store();
+        var registrar = new Registrar();
+        using var service = new HotkeyService(store, registrar);
+        await service.InitializeAsync([laptop, odyssey]);
+        var owner = ApplyBinding(laptop, 0x75);
+        var targetOld = ApplyBinding(odyssey, 0x76);
+        await service.SetBindingAsync(owner);
+        await service.SetBindingAsync(targetOld);
+        var replacement = targetOld with { VirtualKey = owner.VirtualKey };
+
+        var result = await service.ReplaceBindingAsync(replacement, owner.Id);
+
+        Assert.IsTrue(result.Succeeded);
+        Assert.AreEqual(replacement, service.Bindings.Single());
+        CollectionAssert.AreEquivalent(new[] { replacement }, store.Items.ToArray());
+        CollectionAssert.AreEquivalent(new[] { replacement }, registrar.Items.ToArray());
+    }
+
+    [TestMethod]
+    public async Task Native_replacement_failure_restores_original_owner_and_leaves_target_unchanged()
+    {
+        var laptop = Guid.NewGuid();
+        var odyssey = Guid.NewGuid();
+        var store = new Store();
+        var registrar = new Registrar();
+        using var service = new HotkeyService(store, registrar);
+        await service.InitializeAsync([laptop, odyssey]);
+        var owner = ApplyBinding(laptop, 0x75);
+        var targetOld = ApplyBinding(odyssey, 0x76);
+        await service.SetBindingAsync(owner);
+        await service.SetBindingAsync(targetOld);
+        registrar.Results.Enqueue(new(false, "occupied", NativeHotkeyFailureKind.ExternalConflict));
+
+        var result = await service.ReplaceBindingAsync(
+            targetOld with { VirtualKey = owner.VirtualKey }, owner.Id);
+
+        Assert.AreEqual(HotkeyAvailabilityKind.ExternalConflict, result.Availability.Kind);
+        CollectionAssert.AreEquivalent(new[] { owner, targetOld }, service.Bindings.ToArray());
+        CollectionAssert.AreEquivalent(new[] { owner, targetOld }, store.Items.ToArray());
+        CollectionAssert.AreEquivalent(new[] { owner, targetOld }, registrar.Items.ToArray());
+    }
+
+    [TestMethod]
+    public async Task Replacement_persistence_failure_restores_native_and_persisted_original_state()
+    {
+        var laptop = Guid.NewGuid();
+        var odyssey = Guid.NewGuid();
+        var store = new Store();
+        var registrar = new Registrar();
+        using var service = new HotkeyService(store, registrar);
+        await service.InitializeAsync([laptop, odyssey]);
+        var owner = ApplyBinding(laptop, 0x75);
+        var targetOld = ApplyBinding(odyssey, 0x76);
+        await service.SetBindingAsync(owner);
+        await service.SetBindingAsync(targetOld);
+        store.Fail = true;
+
+        await Assert.ThrowsExceptionAsync<IOException>(() => service.ReplaceBindingAsync(
+            targetOld with { VirtualKey = owner.VirtualKey }, owner.Id));
+
+        CollectionAssert.AreEquivalent(new[] { owner, targetOld }, service.Bindings.ToArray());
+        CollectionAssert.AreEquivalent(new[] { owner, targetOld }, store.Items.ToArray());
+        CollectionAssert.AreEquivalent(new[] { owner, targetOld }, registrar.Items.ToArray());
+    }
     [TestMethod]
     public async Task Action_schema_roundtrip_and_legacy_profile_migration()
     {
@@ -157,10 +399,18 @@ public sealed class HotkeyEditorTests
     {
         public List<ProfileHotkeyBinding> Items = []; public bool Refuse;
         public List<ProfileHotkeyBinding> Unregistered = [];
+        public Queue<HotkeyRegistrationResult> Results = [];
+        public int RegisterCalls;
         public event EventHandler<ProfileHotkeyEventArgs>? Pressed;
         public void Raise(Guid id) => Pressed?.Invoke(this, new(id));
         public HotkeyRegistrationResult Register(ProfileHotkeyBinding binding)
-        { if (Refuse) return new(false, "Conflict"); if (!Items.Contains(binding)) Items.Add(binding); return new(true); }
+        {
+            RegisterCalls++;
+            if (Results.TryDequeue(out var result) && !result.Succeeded) return result;
+            if (Refuse) return new(false, "Conflict");
+            if (!Items.Contains(binding)) Items.Add(binding);
+            return new(true);
+        }
         public void Unregister(ProfileHotkeyBinding binding) { Unregistered.Add(binding); Items.Remove(binding); }
         public void Clear() => Items.Clear(); public void Dispose() => Clear();
     }

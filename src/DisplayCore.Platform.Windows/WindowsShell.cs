@@ -6,8 +6,11 @@ namespace DisplayCore.Platform.Windows;
 
 public static class WindowsShell
 {
+    public static Uri WallpaperSettingsUri { get; } = new("ms-settings:personalization-background");
     public static async Task OpenDisplaySettingsAsync()
     { if (!await Launcher.LaunchUriAsync(new Uri("ms-settings:display"))) throw new IOException("Windows Settings could not be opened."); }
+    public static async Task OpenWallpaperSettingsAsync()
+    { if (!await Launcher.LaunchUriAsync(WallpaperSettingsUri)) throw new IOException("Windows wallpaper settings could not be opened."); }
     public static async Task OpenLogsAsync()
     {
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DisplayCore", "logs");

@@ -76,7 +76,8 @@ public sealed class BackgroundUtilityTests
 
         var notification = fixture.Tray.Notifications.Single();
         Assert.AreEqual(UserNotificationSeverity.Error, notification.Severity);
-        StringAssert.Contains(notification.Message, "could not verify the final display layout");
+        Assert.AreEqual("DisplayCore couldn't verify the final layout. Check Diagnostics for details.",
+            notification.Message);
         fixture.Dispose();
     }
 

@@ -3,6 +3,7 @@ using DisplayCore.Application.Presentation;
 using DisplayCore.Application.Profiles;
 using DisplayCore.Core.Displays;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -16,13 +17,16 @@ namespace DisplayCore.App;
 public sealed partial class MainWindow
 {
     private readonly ProfileCreationState _creation = new();
-    private Guid? _editingHotkeyId;
-    private ProfileHotkeyBinding? _capturedHotkey;
-    private bool _hotkeyEditorOpen, _creatingProfile;
+    private ProfileHotkeyBinding? _newProfileHotkey;
+    private Guid? _newProfileHotkeyReplacementOwnerId;
+    private Guid _newProfileDraftId;
+    private bool _creatingProfile;
     private bool _dashboardProfilesOpen;
     private readonly Dictionary<Border, int> _drawerVersions = [];
     private readonly List<ProfileTopologyPreviewSurface> _dashboardProfilePreviews = [];
     private readonly List<ProfileTopologyPreviewSurface> _profilePreviews = [];
+    private readonly Dictionary<Guid, StackPanel> _profileHotkeyHosts = [];
+    private readonly Dictionary<FrameworkElement, int> _hotkeyDisclosureVersions = [];
     private async void DashboardProfilesClicked(object sender, RoutedEventArgs args)
     {
         await SetDashboardProfilesAsync(true);
@@ -51,12 +55,13 @@ public sealed partial class MainWindow
         var transform = DashboardProfileDrawer.RenderTransform as TranslateTransform ?? new TranslateTransform();
         DashboardProfileDrawer.RenderTransform = transform;
         var useMotion = animate && new UISettings().AnimationsEnabled;
+        var duration = open ? MotionPresentation.EnterDuration : MotionPresentation.ExitDuration;
         var timer = System.Diagnostics.Stopwatch.StartNew();
         do
         {
             if (_closed || _drawerVersions[DashboardProfileDrawer] != version) return;
-            var progress = useMotion ? Math.Min(1, timer.Elapsed.TotalMilliseconds / 220) : 1;
-            var eased = 1 - Math.Pow(1 - progress, 3);
+            var progress = useMotion ? Math.Min(1, timer.Elapsed.TotalMilliseconds / duration.TotalMilliseconds) : 1;
+            var eased = open ? MotionPresentation.EaseOut(progress) : MotionPresentation.EaseInOut(progress);
             DashboardDrawerColumn.Width = new GridLength(startWidth + (endWidth - startWidth) * eased);
             DashboardProfileDrawer.Opacity = open ? eased : 1 - eased;
             transform.X = open ? (1 - eased) * 28 : eased * 28;
@@ -91,26 +96,29 @@ public sealed partial class MainWindow
             AliasEditor.Visibility = Visibility.Collapsed; _editingAlias = null;
             if (_lastSnapshot is not null) { _topology.Update(_lastSnapshot, _aliases); RenderDisplays(); await ReloadProfilesAsync(); }
         }
-        catch (Exception ex) { if (!_closed) ShowMessage("Unable to save display name", ex.Message, InfoBarSeverity.Error); }
+        catch (Exception) { if (!_closed) ShowMessage("Display name wasn't saved", "Try another name.", InfoBarSeverity.Error); }
     }
     private void RenderProfiles()
     {
         if (!_ready || _profilePresentation is null) return;
         ProfileList.Children.Clear(); DashboardProfileList.Children.Clear();
         _profilePreviews.Clear(); _dashboardProfilePreviews.Clear();
+        _profileHotkeyHosts.Clear();
         foreach (var item in DashboardPresentation.OrderedProfiles(_profilePresentation.Profiles))
         {
             var profile = item.Preview.Profile;
             var summary = new StackPanel { Spacing = 4 };
-            summary.Children.Add(Text(profile.Name, "DisplayCoreBodyStrongTextStyle"));
+            summary.Children.Add(Text(profile.Name, "DisplayCoreProfileNameTextStyle"));
             summary.Children.Add(Text(item.Preview.EnabledCount + (item.Preview.EnabledCount == 1 ? " display" : " displays"), "DisplayCoreMetadataTextStyle"));
             if (item.MatchesCurrent) summary.Children.Add(Text("Current", "DisplayCoreMetadataTextStyle"));
             if (item.IsLastApplied && item.MatchesCurrent) summary.Children.Add(Text("Verified", "DisplayCoreMetadataTextStyle"));
-            var row = new Grid { ColumnSpacing = 14, MinHeight = ProfilePreviewPresentation.ProfilesHeight };
+            var row = new Grid { ColumnSpacing = 10, MinHeight = ProfilePreviewPresentation.ProfilesHeight };
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new() { Width = new GridLength(1.15, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new() { Width = new GridLength(70) });
+            row.ColumnDefinitions.Add(new() { Width = new GridLength(34) });
+            row.ColumnDefinitions.Add(new() { Width = new GridLength(34) });
             var preview = new ProfileTopologyPreviewSurface
             {
                 Width = ProfilePreviewPresentation.ProfilesWidth(ProfileListHost.ActualWidth),
@@ -122,25 +130,39 @@ public sealed partial class MainWindow
             preview.Show(item.Preview, _topology.Displays); row.Children.Add(preview);
             summary.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(summary, 1); row.Children.Add(summary);
-            var actions = new StackPanel
+            var shortcut = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 6,
+                Spacing = 5,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            _profileHotkeyHosts[profile.Id] = shortcut;
+            PopulateProfileHotkeyHost(shortcut, profile.Id);
+            Grid.SetColumn(shortcut, 2);
+            row.Children.Add(shortcut);
             if (!item.MatchesCurrent)
             {
                 var apply = ProfileButton("Apply", profile.Id);
                 apply.Click += ApplyProfileClicked;
-                actions.Children.Add(apply);
+                apply.HorizontalAlignment = HorizontalAlignment.Stretch;
+                Grid.SetColumn(apply, 3);
+                row.Children.Add(apply);
             }
-            var rename = IconButton("\uE70F", "Rename profile", profile.Id, RenameProfileClicked);
-            actions.Children.Add(rename);
+            var rename = IconButton("\uE70F", "Edit profile", profile.Id, RenameProfileClicked);
+            Grid.SetColumn(rename, 4);
+            row.Children.Add(rename);
             var delete = IconButton("\uE74D", "Delete profile", profile.Id, DeleteProfileClicked);
-            delete.Foreground = ResourceBrush("DisplayCoreDangerBrush");
-            actions.Children.Add(delete);
-            Grid.SetColumn(actions, 3); row.Children.Add(actions);
-            var profileRow = new Border { Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSurfaceStyle"], Padding = new Thickness(14), Child = row };
+            delete.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreDangerIconActionButtonStyle"];
+            Grid.SetColumn(delete, 5);
+            row.Children.Add(delete);
+            var profileRow = new Border
+            {
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSurfaceStyle"],
+                Padding = new Thickness(14, 10, 14, 10),
+                MaxWidth = ProfilePreviewPresentation.ProfilesRowMaximumWidth,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Child = row
+            };
             ProfileList.Children.Add(profileRow);
 
             var quick = new Grid { ColumnSpacing = 10, MinHeight = ProfilePreviewPresentation.DashboardHeight };
@@ -187,7 +209,8 @@ public sealed partial class MainWindow
         var button = new Button
         {
             Content = label, Tag = id,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSecondaryButtonStyle"]
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
         return button;
@@ -195,22 +218,421 @@ public sealed partial class MainWindow
     private static Button IconButton(string glyph, string name, Guid id, RoutedEventHandler handler)
     {
         var button = new Button { Width = 34, Height = 34, Padding = new Thickness(0), Tag = id,
-            VerticalAlignment = VerticalAlignment.Center, Content = new FontIcon { Glyph = glyph, FontSize = 13 } };
+            VerticalAlignment = VerticalAlignment.Center,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreIconActionButtonStyle"],
+            Content = new FontIcon { Glyph = glyph, FontSize = 13 } };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
         ToolTipService.SetToolTip(button, name);
         button.Click += handler;
         return button;
     }
+
+    private void PopulateProfileHotkeyHost(StackPanel host, Guid profileId)
+    {
+        host.Children.Clear();
+        if (_hotkeys is null) return;
+        var bindings = HotkeyNavigation.ApplyBindingsForProfile(_hotkeys.Bindings, profileId);
+        if (bindings.Count == 0) return;
+
+        var binding = bindings[0];
+        var edit = new Button
+        {
+            Tag = binding,
+            Padding = new Thickness(5, 3, 5, 3),
+            MinWidth = 0,
+            MinHeight = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreQuietButtonStyle"],
+            Content = CreateHotkeyTokens(binding)
+        };
+        var gesture = HotkeyNavigation.Gesture(binding);
+        AutomationProperties.SetName(edit, $"Edit {gesture} hotkey for this profile");
+        ToolTipService.SetToolTip(edit, "Edit profile hotkey");
+        edit.Click += EditProfileHotkeyClicked;
+        host.Children.Add(edit);
+        if (_hotkeys.Availability(binding.Id) is { Kind: not HotkeyAvailabilityKind.Available } availability)
+        {
+            var resolve = new Button
+            {
+                Content = "Resolve",
+                Tag = profileId,
+                Padding = new Thickness(7, 3, 7, 3),
+                MinWidth = 0,
+                MinHeight = 0,
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreWarningButtonStyle"]
+            };
+            var message = HotkeyNavigation.AvailabilityMessage(binding, availability, ProfileNameForHotkey);
+            AutomationProperties.SetName(resolve, $"Resolve hotkey conflict. {message}");
+            ToolTipService.SetToolTip(resolve, message);
+            resolve.Click += ResolveProfileHotkeyClicked;
+            host.Children.Add(resolve);
+        }
+        if (bindings.Count > 1)
+            host.Children.Add(Text($"+{bindings.Count - 1}", "DisplayCoreMetadataTextStyle"));
+    }
+
+    private void RefreshProfileHotkeyHosts()
+    {
+        foreach (var (profileId, host) in _profileHotkeyHosts)
+            PopulateProfileHotkeyHost(host, profileId);
+    }
+
+    private void RefreshProfilePreviewThemes()
+    {
+        foreach (var preview in _profilePreviews) preview.RefreshTheme();
+        foreach (var preview in _dashboardProfilePreviews) preview.RefreshTheme();
+    }
+
+    private StackPanel CreateHotkeyTokens(ProfileHotkeyBinding binding)
+    {
+        var tokens = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        foreach (var key in HotkeyNavigation.Gesture(binding).Split(" + "))
+        {
+            var label = Text(key, "DisplayCoreMetadataTextStyle");
+            label.VerticalAlignment = VerticalAlignment.Center;
+            tokens.Children.Add(new Border
+            {
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreKeycapStyle"],
+                Child = label
+            });
+        }
+        return tokens;
+    }
+
+    private FrameworkElement CreateHotkeyCaptureContent(ProfileHotkeyBinding? binding)
+    {
+        if (binding is not null) return CreateHotkeyTokens(binding);
+        return Text(HotkeyNavigation.CaptureText(null), "DisplayCoreBodyTextStyle");
+    }
+
+    private void UpdateHotkeyCapture(Button capture, ProfileHotkeyBinding? binding)
+    {
+        capture.Content = CreateHotkeyCaptureContent(binding);
+        AutomationProperties.SetName(capture, binding is null
+            ? "Press a shortcut to apply this profile"
+            : $"Apply profile with {HotkeyNavigation.Gesture(binding)}");
+    }
+
+    private void ConfigureHotkeyDisclosure(Expander expander, FrameworkElement content)
+    {
+        content.Opacity = expander.IsExpanded ? 1 : 0;
+        expander.Expanding += (_, _) => _ = AnimateHotkeyDisclosureAsync(content, true);
+        expander.RegisterPropertyChangedCallback(Expander.IsExpandedProperty, (sender, _) =>
+        {
+            if (sender is Expander { IsExpanded: false }) content.Opacity = 0;
+        });
+    }
+
+    private async Task AnimateHotkeyDisclosureAsync(FrameworkElement content, bool expanded)
+    {
+        var version = _hotkeyDisclosureVersions.GetValueOrDefault(content) + 1;
+        _hotkeyDisclosureVersions[content] = version;
+        var animationsEnabled = new UISettings().AnimationsEnabled;
+        if (!animationsEnabled)
+        {
+            content.Opacity = expanded ? 1 : 0;
+            return;
+        }
+
+        var from = expanded ? 0 : content.Opacity;
+        var to = expanded ? 1 : 0;
+        content.Opacity = from;
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        do
+        {
+            if (_closed || _hotkeyDisclosureVersions.GetValueOrDefault(content) != version) return;
+            var progress = Math.Min(1,
+                elapsed.Elapsed.TotalMilliseconds / MotionPresentation.PageDuration.TotalMilliseconds);
+            content.Opacity = from + ((to - from) * MotionPresentation.EaseOut(progress));
+            if (progress >= 1) return;
+            await Task.Delay(16);
+        } while (true);
+    }
+
+    private async void EditProfileHotkeyClicked(object sender, RoutedEventArgs args)
+    {
+        if (sender is not Button { Tag: ProfileHotkeyBinding binding }) return;
+        await NavigateToProfileHotkeyAsync(binding.ProfileId);
+    }
+
+    private async void ResolveProfileHotkeyClicked(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { Tag: Guid profileId })
+            await NavigateToProfileHotkeyAsync(profileId, expandHotkey: true);
+    }
+
+    private string? ProfileNameForHotkey(Guid profileId) => _profilePresentation?.Profiles
+        .FirstOrDefault(item => item.Preview.Profile.Id == profileId)?.Preview.Profile.Name;
+
+    private async Task NavigateToProfileHotkeyAsync(Guid profileId, bool expandHotkey = false)
+    {
+        if (_hotkeys is null || _profiles is null) return;
+        var profile = _profilePresentation?.Profiles
+            .FirstOrDefault(item => item.Preview.Profile.Id == profileId)?.Preview.Profile;
+        if (profile is null) return;
+        var existing = HotkeyNavigation.ApplyBindingsForProfile(_hotkeys.Bindings, profileId).FirstOrDefault();
+        var binding = existing;
+        Guid? replacementOwnerId = null;
+        var availability = existing is null
+            ? HotkeyAvailability.Available
+            : _hotkeys.Availability(existing.Id);
+        var name = new TextBox
+        {
+            Header = "Profile name",
+            Text = profile.Name,
+            MaxLength = 100
+        };
+        var capture = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreHotkeyCaptureButtonStyle"]
+        };
+        UpdateHotkeyCapture(capture, existing);
+        var change = new Button
+        {
+            Content = HotkeyNavigation.EditorActionLabel(existing),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["AccentButtonStyle"]
+        };
+        var remove = new Button
+        {
+            Content = "Remove",
+            Visibility = HotkeyNavigation.HasShortcut(existing) ? Visibility.Visible : Visibility.Collapsed,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreDangerButtonStyle"]
+        };
+        var replace = new Button
+        {
+            Content = "Replace assignment",
+            Visibility = Visibility.Collapsed,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSecondaryButtonStyle"]
+        };
+        var retry = new Button
+        {
+            Content = "Try again",
+            Visibility = Visibility.Collapsed,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSecondaryButtonStyle"]
+        };
+        var heading = new Grid { ColumnSpacing = 8 };
+        heading.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        heading.Children.Add(Text("Apply hotkey", "DisplayCoreMetadataLabelStyle"));
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6,
+            Children = { change, remove } };
+        Grid.SetColumn(actions, 1);
+        heading.Children.Add(actions);
+        var hint = Text("Optional. Changes remain associated with this profile.", "DisplayCoreMetadataTextStyle");
+        var error = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ResourceBrush("DisplayCoreDangerBrush")
+        };
+        var issueTitle = Text(string.Empty, "DisplayCoreBodyStrongTextStyle");
+        issueTitle.Visibility = Visibility.Collapsed;
+        var hotkeyContent = new StackPanel { Spacing = 8, Padding = new Thickness(0, 10, 0, 4),
+            Children = { heading, capture, replace, retry, hint, issueTitle, error } };
+        var hotkey = new Expander
+        {
+            Header = "Hotkey",
+            IsExpanded = expandHotkey,
+            Content = hotkeyContent,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreProfileHotkeyExpanderStyle"]
+        };
+        ConfigureHotkeyDisclosure(hotkey, hotkeyContent);
+        AutomationProperties.SetName(hotkey, "Profile hotkey editor");
+        var content = new StackPanel { Spacing = 10, Children = { name, hotkey } };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = ShellContent.XamlRoot,
+            RequestedTheme = PrimaryNavigation.ActualTheme,
+            Title = "Edit profile",
+            Content = content,
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = true
+        };
+
+        void PresentAvailability(HotkeyAvailability next, ProfileHotkeyBinding candidate,
+            bool candidateChanged)
+        {
+            availability = next;
+            replacementOwnerId = null;
+            issueTitle.Text = HotkeyNavigation.AvailabilityTitle(next);
+            issueTitle.Visibility = next.Kind == HotkeyAvailabilityKind.Available
+                ? Visibility.Collapsed : Visibility.Visible;
+            replace.Visibility = HotkeyNavigation.CanReplace(next)
+                ? Visibility.Visible : Visibility.Collapsed;
+            retry.Visibility = HotkeyNavigation.CanRetry(next)
+                ? Visibility.Visible : Visibility.Collapsed;
+            change.Content = next.Kind switch
+            {
+                HotkeyAvailabilityKind.InternalConflict => "Change shortcut",
+                HotkeyAvailabilityKind.ExternalConflict or HotkeyAvailabilityKind.RegistrationFailure =>
+                    "Try another shortcut",
+                _ => HotkeyNavigation.EditorActionLabel(candidate)
+            };
+            error.Text = HotkeyNavigation.AvailabilityMessage(candidate, next, ProfileNameForHotkey);
+            dialog.IsPrimaryButtonEnabled = !candidateChanged
+                || next.Kind == HotkeyAvailabilityKind.Available;
+        }
+
+        async Task CheckCandidateAsync(ProfileHotkeyBinding candidate, bool candidateChanged)
+        {
+            dialog.IsPrimaryButtonEnabled = false;
+            try
+            {
+                var result = await _hotkeys.CheckAvailabilityAsync(candidate, _lifetime.Token);
+                PresentAvailability(result.Availability, candidate, candidateChanged);
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+            catch (Exception)
+            {
+                PresentAvailability(new(HotkeyAvailabilityKind.RegistrationFailure), candidate,
+                    candidateChanged);
+            }
+        }
+
+        if (expandHotkey && existing is not null
+            && availability.Kind != HotkeyAvailabilityKind.Available)
+            PresentAvailability(availability, existing, candidateChanged: false);
+        if (expandHotkey)
+            hotkey.Loaded += (_, _) =>
+            {
+                var target = HotkeyNavigation.CanReplace(availability) ? replace
+                    : HotkeyNavigation.CanRetry(availability) ? retry : capture;
+                target.Focus(FocusState.Programmatic);
+            };
+        capture.GotFocus += (_, _) => _hotkeys.IsCapturing = true;
+        capture.LostFocus += (_, _) => _hotkeys.IsCapturing = false;
+        capture.PreviewKeyDown += async (_, args) =>
+        {
+            if (!TryCaptureHotkey(args, existing?.Id ?? Guid.NewGuid(), HotkeyAction.ApplyProfile,
+                    profileId, out var captured))
+            {
+                if (args.Key is not (VirtualKey.Tab or VirtualKey.Escape))
+                    error.Text = "Use at least one modifier with a supported key.";
+                return;
+            }
+            binding = captured;
+            UpdateHotkeyCapture(capture, captured);
+            change.Content = HotkeyNavigation.EditorActionLabel(captured);
+            error.Text = string.Empty;
+            await CheckCandidateAsync(captured, !Equals(captured, existing));
+        };
+        change.Click += (_, _) =>
+        {
+            hotkey.IsExpanded = true;
+            capture.Focus(FocusState.Programmatic);
+        };
+        remove.Click += (_, _) =>
+        {
+            binding = null;
+            replacementOwnerId = null;
+            UpdateHotkeyCapture(capture, null);
+            change.Content = "Set";
+            remove.Visibility = Visibility.Collapsed;
+            replace.Visibility = Visibility.Collapsed;
+            retry.Visibility = Visibility.Collapsed;
+            issueTitle.Visibility = Visibility.Collapsed;
+            dialog.IsPrimaryButtonEnabled = true;
+            error.Text = string.Empty;
+        };
+        replace.Click += (_, _) =>
+        {
+            if (availability is not { Kind: HotkeyAvailabilityKind.InternalConflict,
+                    OwningBindingId: { } owner } || binding is null) return;
+            replacementOwnerId = owner;
+            dialog.IsPrimaryButtonEnabled = true;
+            error.Text = $"Saving will move {HotkeyNavigation.Gesture(binding)} to this profile.";
+        };
+        retry.Click += async (_, _) =>
+        {
+            if (binding is not null) await CheckCandidateAsync(binding, !Equals(binding, existing));
+        };
+        try
+        {
+            var result = await dialog.ShowAsync();
+            _hotkeys.IsCapturing = false;
+            if (result != ContentDialogResult.Primary) return;
+
+            var renamed = !string.Equals(profile.Name, name.Text.Trim(), StringComparison.Ordinal);
+            if (renamed)
+            {
+                await _profiles.RenameAsync(profileId, name.Text, _lifetime.Token);
+                ProfilesChanged?.Invoke(this, EventArgs.Empty);
+            }
+            if (binding is not null && !Equals(binding, existing))
+            {
+                var saved = replacementOwnerId is { } owner
+                    ? await _hotkeys.ReplaceBindingAsync(binding, owner, _lifetime.Token)
+                    : await _hotkeys.SetBindingAsync(binding, _lifetime.Token);
+                if (!saved.Succeeded)
+                {
+                    ShowMessage(HotkeyNavigation.AvailabilityTitle(saved.Availability),
+                        HotkeyNavigation.AvailabilityMessage(binding, saved.Availability,
+                            ProfileNameForHotkey), InfoBarSeverity.Warning);
+                    if (renamed) await ReloadProfilesAsync();
+                    return;
+                }
+            }
+            else if (binding is not null && replacementOwnerId is { } owner)
+            {
+                var saved = await _hotkeys.ReplaceBindingAsync(binding, owner, _lifetime.Token);
+                if (!saved.Succeeded)
+                {
+                    ShowMessage(HotkeyNavigation.AvailabilityTitle(saved.Availability),
+                        HotkeyNavigation.AvailabilityMessage(binding, saved.Availability,
+                            ProfileNameForHotkey), InfoBarSeverity.Warning);
+                    if (renamed) await ReloadProfilesAsync();
+                    return;
+                }
+            }
+            else if (binding is null && existing is not null)
+                await _hotkeys.ClearBindingAsync(existing.Id, _lifetime.Token);
+            if (renamed) await ReloadProfilesAsync();
+            RefreshProfileHotkeyHosts();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!_closed) ShowMessage("Profile wasn't saved",
+                "DisplayCore couldn't update that profile.", InfoBarSeverity.Error);
+        }
+        finally { _hotkeys.IsCapturing = false; }
+    }
     private async void NewProfileClicked(object sender, RoutedEventArgs args)
     {
         _creation.Open(_topology.Displays.Where(d => d.Identity is not null).Select(d => d.Identity!.Value));
+        _newProfileDraftId = Guid.NewGuid();
+        _newProfileHotkey = null;
+        _newProfileHotkeyReplacementOwnerId = null;
         ProfileName.Text = ""; ProfileEditorError.Text = ""; ProfileDisplayChoices.Children.Clear();
+        UpdateHotkeyCapture(NewProfileHotkeyCapture, null);
+        NewProfileHotkeyError.Text = "";
+        ClearNewProfileHotkeyButton.Visibility = Visibility.Collapsed;
+        NewProfileHotkeyExpander.IsExpanded = false;
         foreach (var display in _topology.Displays.Where(d => d.Identity is not null))
         {
             var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             var portrait = display.Orientation is DisplayOrientation.Portrait or DisplayOrientation.PortraitFlipped;
-            content.Children.Add(new Border { Width = portrait ? 27 : 48, Height = portrait ? 48 : 27,
-                Background = ResourceBrush("DisplayCoreDisplaySurfaceBrush"), BorderBrush = ResourceBrush("DisplayCoreBorderBrush"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4) });
+            var wallpaper = display.CurrentWallpaperAvailable
+                && !new AccessibilitySettings().HighContrast
+                ? WallpaperImageSourceCache.Get(display.CurrentWallpaperPath, 320)
+                : null;
+            content.Children.Add(MonitorPreviewVisual.Create(
+                portrait ? 29 : 52,
+                portrait ? 52 : 29,
+                ResourceBrush("DisplayCoreDisplaySurfaceBrush"),
+                ResourceBrush("DisplayCoreBorderBrush"),
+                new Thickness(1),
+                new CornerRadius(5),
+                wallpaper));
             content.Children.Add(Text(display.Name));
             var check = new CheckBox { Content = content, IsChecked = true, Tag = display.Identity };
             check.Checked += ProfileDisplayChecked; check.Unchecked += ProfileDisplayChecked;
@@ -221,9 +643,39 @@ public sealed partial class MainWindow
     }
     private void ProfileDisplayChecked(object sender, RoutedEventArgs args)
     { if (sender is CheckBox { Tag: DisplayIdentity id } check) _creation.Select(id, check.IsChecked == true); }
+    private void NewProfileHotkeyCaptureFocused(object sender, RoutedEventArgs args)
+    { if (_hotkeys is not null) _hotkeys.IsCapturing = true; }
+    private void NewProfileHotkeyCaptureBlurred(object sender, RoutedEventArgs args)
+    { if (_hotkeys is not null) _hotkeys.IsCapturing = false; }
+    private void NewProfileHotkeyCaptureKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (!TryCaptureHotkey(args, _newProfileHotkey?.Id ?? Guid.NewGuid(),
+                HotkeyAction.ApplyProfile, _newProfileDraftId, out var binding))
+        {
+            if (args.Key is not (VirtualKey.Tab or VirtualKey.Escape))
+                NewProfileHotkeyError.Text = "Use at least one modifier with a supported key.";
+            return;
+        }
+        _newProfileHotkey = binding;
+        _newProfileHotkeyReplacementOwnerId = null;
+        UpdateHotkeyCapture(NewProfileHotkeyCapture, binding);
+        NewProfileHotkeyError.Text = "";
+        ClearNewProfileHotkeyButton.Visibility = Visibility.Visible;
+    }
+    private void ClearNewProfileHotkeyClicked(object sender, RoutedEventArgs args)
+    {
+        _newProfileHotkey = null;
+        _newProfileHotkeyReplacementOwnerId = null;
+        UpdateHotkeyCapture(NewProfileHotkeyCapture, null);
+        NewProfileHotkeyError.Text = "";
+        ClearNewProfileHotkeyButton.Visibility = Visibility.Collapsed;
+    }
     private async void CancelProfileClicked(object sender, RoutedEventArgs args) { if (!_creatingProfile) await CloseProfileEditorAsync(); }
     private async Task CloseProfileEditorAsync()
     {
+        if (_hotkeys is not null) _hotkeys.IsCapturing = false;
+        _newProfileHotkey = null;
+        _newProfileHotkeyReplacementOwnerId = null;
         _creation.Close();
         await SetDrawerAsync(ProfileDrawer, ProfileListHost, ProfileBody, ProfileListColumn, ProfileDrawerColumn, false);
         NewProfileButton.Focus(FocusState.Programmatic);
@@ -232,21 +684,117 @@ public sealed partial class MainWindow
     {
         if (_profiles is null || _creatingProfile) return;
         _creatingProfile = true; CreateProfileButton.IsEnabled = false;
+        Guid? createdProfileId = null;
+        Guid[] previousProfileIds = _profilePresentation?.Profiles
+            .Select(item => item.Preview.Profile.Id).ToArray() ?? [];
         try
         {
+            if (_newProfileHotkey is { } pending && _hotkeys is not null)
+            {
+                while (true)
+                {
+                    var availability = await _hotkeys.CheckAvailabilityAsync(pending, _lifetime.Token);
+                    if (availability.Succeeded) break;
+                    var choice = await ResolveNewProfileHotkeyAvailabilityAsync(
+                        pending, availability.Availability);
+                    if (choice == NewProfileHotkeyChoice.Retry) continue;
+                    if (choice == NewProfileHotkeyChoice.Replace
+                        && availability.Availability.OwningBindingId is { } owner)
+                    {
+                        _newProfileHotkeyReplacementOwnerId = owner;
+                        break;
+                    }
+                    NewProfileHotkeyExpander.IsExpanded = true;
+                    NewProfileHotkeyCapture.Focus(FocusState.Programmatic);
+                    return;
+                }
+            }
             _creation.Name = ProfileName.Text;
-            await _profiles.CaptureSelectedAsync(_creation.Name, _creation.Selected.ToHashSet(), _lifetime.Token);
+            var profile = await _profiles.CaptureSelectedAsync(
+                _creation.Name, _creation.Selected.ToHashSet(), _lifetime.Token);
+            createdProfileId = profile.Id;
+            if (_newProfileHotkey is { } captured && _hotkeys is not null)
+            {
+                await _hotkeys.RefreshProfilesAsync(previousProfileIds.Append(profile.Id), _lifetime.Token);
+                var binding = captured with { ProfileId = profile.Id, Action = HotkeyAction.ApplyProfile };
+                var saved = _newProfileHotkeyReplacementOwnerId is { } owner
+                    ? await _hotkeys.ReplaceBindingAsync(binding, owner, _lifetime.Token)
+                    : await _hotkeys.SetBindingAsync(binding, _lifetime.Token);
+                if (!saved.Succeeded)
+                {
+                    await RollBackNewProfileAsync(profile.Id, previousProfileIds);
+                    createdProfileId = null;
+                    NewProfileHotkeyExpander.IsExpanded = true;
+                    NewProfileHotkeyError.Text = HotkeyNavigation.AvailabilityMessage(
+                        binding, saved.Availability, ProfileNameForHotkey);
+                    return;
+                }
+            }
             ProfilesChanged?.Invoke(this, EventArgs.Empty); await ReloadProfilesAsync(); await CloseProfileEditorAsync();
         }
         catch (DuplicateDisplayProfileException duplicate)
         {
             if (!_closed) ShowMessage("Profile already exists", duplicate.Message, InfoBarSeverity.Informational);
         }
-        catch (Exception ex) { if (!_closed) ProfileEditorError.Text = ex.Message; }
+        catch (Exception)
+        {
+            if (createdProfileId is { } profileId && _newProfileHotkey is not null)
+                await RollBackNewProfileAsync(profileId, previousProfileIds);
+            if (!_closed) ProfileEditorError.Text = "The profile couldn't be created.";
+        }
         finally { _creatingProfile = false; if (!_closed) CreateProfileButton.IsEnabled = true; }
     }
+
+    private enum NewProfileHotkeyChoice { Change, Retry, Replace, Cancel }
+
+    private async Task<NewProfileHotkeyChoice> ResolveNewProfileHotkeyAvailabilityAsync(
+        ProfileHotkeyBinding binding, HotkeyAvailability availability)
+    {
+        NewProfileHotkeyError.Text = HotkeyNavigation.AvailabilityMessage(
+            binding, availability, ProfileNameForHotkey);
+        var internalConflict = HotkeyNavigation.CanReplace(availability);
+        var retryable = HotkeyNavigation.CanRetry(availability);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = ShellContent.XamlRoot,
+            RequestedTheme = PrimaryNavigation.ActualTheme,
+            Title = HotkeyNavigation.AvailabilityTitle(availability),
+            Content = NewProfileHotkeyError.Text,
+            PrimaryButtonText = internalConflict ? "Replace assignment"
+                : retryable ? "Try again" : "Change shortcut",
+            SecondaryButtonText = internalConflict ? "Change shortcut"
+                : retryable ? "Try another shortcut" : string.Empty,
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close
+        };
+        return await dialog.ShowAsync() switch
+        {
+            ContentDialogResult.Primary when internalConflict => NewProfileHotkeyChoice.Replace,
+            ContentDialogResult.Primary when retryable => NewProfileHotkeyChoice.Retry,
+            ContentDialogResult.Primary => NewProfileHotkeyChoice.Change,
+            ContentDialogResult.Secondary => NewProfileHotkeyChoice.Change,
+            _ => NewProfileHotkeyChoice.Cancel
+        };
+    }
+
+    private async Task RollBackNewProfileAsync(Guid profileId, IReadOnlyCollection<Guid> previousProfileIds)
+    {
+        if (_profiles is null) return;
+        try
+        {
+            await _profiles.DeleteAsync(profileId, _lifetime.Token);
+            if (_hotkeys is not null)
+                await _hotkeys.RefreshProfilesAsync(previousProfileIds, _lifetime.Token);
+            await ReloadProfilesAsync();
+        }
+        catch (Exception)
+        {
+            if (!_closed) ProfileEditorError.Text =
+                "The shortcut couldn't be registered and the new profile may need review.";
+        }
+    }
     private async Task SetDrawerAsync(Border drawer, FrameworkElement list, Grid body,
-        ColumnDefinition listColumn, ColumnDefinition drawerColumn, bool open)
+        ColumnDefinition listColumn, ColumnDefinition drawerColumn, bool open, bool animate = true)
     {
         var version = _drawerVersions.GetValueOrDefault(drawer) + 1; _drawerVersions[drawer] = version;
         var availableWidth = body.ActualWidth > 0 ? body.ActualWidth : ShellContent.ActualWidth;
@@ -257,12 +805,14 @@ public sealed partial class MainWindow
         var transform = new TranslateTransform(); drawer.RenderTransform = transform;
         var from = drawerColumn.Width.IsStar ? drawerColumn.Width.Value : 0;
         var to = open && !narrow ? .4 : 0;
+        var useMotion = animate && new UISettings().AnimationsEnabled;
+        var duration = open ? MotionPresentation.EnterDuration : MotionPresentation.ExitDuration;
         var start = System.Diagnostics.Stopwatch.StartNew();
         do
         {
             if (_closed || _drawerVersions[drawer] != version) return;
-            var progress = !new UISettings().AnimationsEnabled ? 1 : Math.Min(1, start.Elapsed.TotalMilliseconds / 240);
-            var eased = 1 - Math.Pow(1 - progress, 3);
+            var progress = !useMotion ? 1 : Math.Min(1, start.Elapsed.TotalMilliseconds / duration.TotalMilliseconds);
+            var eased = open ? MotionPresentation.EaseOut(progress) : MotionPresentation.EaseInOut(progress);
             var fraction = from + (to - from) * eased;
             drawerColumn.Width = fraction <= 0 ? new GridLength(0) : new GridLength(fraction, GridUnitType.Star);
             listColumn.Width = new GridLength(1 - fraction, GridUnitType.Star);
@@ -278,72 +828,31 @@ public sealed partial class MainWindow
     private void DrawerSizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (!_ready) return;
-        if (ReferenceEquals(sender, ProfileBody)) _ = SetDrawerAsync(ProfileDrawer, ProfileListHost, ProfileBody, ProfileListColumn, ProfileDrawerColumn, _creation.IsOpen);
-        else _ = SetDrawerAsync(HotkeyDrawer, HotkeyListHost, HotkeyBody, HotkeyListColumn, HotkeyDrawerColumn, _hotkeyEditorOpen);
+        if (ReferenceEquals(sender, ProfileBody)) _ = SetDrawerAsync(ProfileDrawer, ProfileListHost, ProfileBody, ProfileListColumn, ProfileDrawerColumn, _creation.IsOpen, animate: false);
     }
-    private void RenderHotkeys()
+
+    private Border CreateHotkeyIssue(string label, string description)
     {
-        if (!_ready || _hotkeys is null) return;
-        HotkeyList.Children.Clear();
-        var heading = new Grid(); heading.ColumnDefinitions.Add(new() { Width = new GridLength(2, GridUnitType.Star) }); heading.ColumnDefinitions.Add(new() { Width = new GridLength(2, GridUnitType.Star) }); heading.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        heading.Children.Add(Text("Action", "DisplayCoreMetadataTextStyle"));
-        var keyHeader = Text("Hotkey", "DisplayCoreMetadataTextStyle"); Grid.SetColumn(keyHeader, 1); heading.Children.Add(keyHeader);
-        var statusHeader = Text("Status", "DisplayCoreMetadataTextStyle"); Grid.SetColumn(statusHeader, 2); heading.Children.Add(statusHeader); HotkeyList.Children.Add(heading);
-        foreach (var binding in _hotkeys.Bindings)
+        var pill = new Border
         {
-            var row = new Grid { ColumnSpacing = 8 };
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(2, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(2, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            var name = HotkeyNavigation.ActionName(binding.Action);
-            if (binding.Action == HotkeyAction.ApplyProfile) name += ": " + (_profilePresentation?.Profiles.FirstOrDefault(p => p.Preview.Profile.Id == binding.ProfileId)?.Preview.Profile.Name ?? "Unavailable profile");
-            row.Children.Add(Text(name));
-            var tokens = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
-            foreach (var key in HotkeyNavigation.Gesture(binding).Split(" + "))
-                tokens.Children.Add(new Border { Background = ResourceBrush("DisplayCoreSurfaceSecondaryBrush"), CornerRadius = new CornerRadius(4), Padding = new Thickness(4, 2, 4, 2), Child = Text(key, "DisplayCoreMetadataTextStyle") });
-            Grid.SetColumn(tokens, 1); row.Children.Add(tokens);
-            var status = Text(_hotkeys.Status(binding.Id).ToString(), "DisplayCoreMetadataTextStyle"); Grid.SetColumn(status, 2); row.Children.Add(status);
-            var edit = new MenuFlyoutItem { Text = "Edit", Tag = binding }; edit.Click += EditHotkeyClicked;
-            var delete = new MenuFlyoutItem { Text = "Delete", Tag = binding.Id }; delete.Click += DeleteHotkeyClicked;
-            var menu = new Button { Content = "…", Flyout = new MenuFlyout { Items = { edit, delete } } };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(menu, "Actions for " + name);
-            Grid.SetColumn(menu, 3); row.Children.Add(menu);
-            var hotkeyRow = new Border { Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSurfaceStyle"], Padding = new Thickness(12), Child = row };
-            HotkeyList.Children.Add(hotkeyRow);
-        }
-        if (_hotkeys.Bindings.Count == 0) HotkeyList.Children.Add(Text("No hotkeys configured."));
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreIssuePillStyle"],
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = label,
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreIssueTextStyle"]
+            }
+        };
+        AutomationProperties.SetName(pill, description);
+        ToolTipService.SetToolTip(pill, description);
+        return pill;
     }
-    private async void NewHotkeyClicked(object sender, RoutedEventArgs args) => await OpenHotkeyEditorAsync(null);
-    private async void EditHotkeyClicked(object sender, RoutedEventArgs args)
-    { if (sender is MenuFlyoutItem { Tag: ProfileHotkeyBinding binding }) await OpenHotkeyEditorAsync(binding); }
-    private async Task OpenHotkeyEditorAsync(ProfileHotkeyBinding? binding)
+
+    private static bool TryCaptureHotkey(KeyRoutedEventArgs args, Guid id, HotkeyAction action,
+        Guid profileId, out ProfileHotkeyBinding binding)
     {
-        _editingHotkeyId = binding?.Id; _capturedHotkey = binding; _hotkeyEditorOpen = true;
-        HotkeyEditorError.Text = ""; HotkeyCapture.Text = binding is null ? "" : HotkeyNavigation.Gesture(binding);
-        HotkeyEditorTitle.Text = binding is null ? "Add Hotkey" : "Edit Hotkey";
-        HotkeyProfileSelector.Items.Clear();
-        foreach (var profile in _profilePresentation?.Profiles ?? [])
-        {
-            var option = new ComboBoxItem { Content = profile.Preview.Profile.Name, Tag = profile.Preview.Profile.Id };
-            HotkeyProfileSelector.Items.Add(option);
-            if (profile.Preview.Profile.Id == binding?.ProfileId) HotkeyProfileSelector.SelectedItem = option;
-        }
-        if (HotkeyProfileSelector.SelectedItem is null && HotkeyProfileSelector.Items.Count > 0)
-            HotkeyProfileSelector.SelectedIndex = 0;
-        HotkeyActionSelector.SelectedIndex = (int)(binding?.Action ?? HotkeyAction.ApplyProfile);
-        HotkeyProfileSelector.Visibility = HotkeyActionSelector.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-        await SetDrawerAsync(HotkeyDrawer, HotkeyListHost, HotkeyBody, HotkeyListColumn, HotkeyDrawerColumn, true);
-        HotkeyActionSelector.Focus(FocusState.Programmatic);
-    }
-    private void HotkeyActionChanged(object sender, SelectionChangedEventArgs args)
-    { if (_ready) HotkeyProfileSelector.Visibility = HotkeyActionSelector.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed; }
-    private void HotkeyCaptureFocused(object sender, RoutedEventArgs args)
-    { HotkeyCapture.PlaceholderText = "Press shortcut…"; if (_hotkeys is not null) _hotkeys.IsCapturing = true; }
-    private void HotkeyCaptureBlurred(object sender, RoutedEventArgs args) { if (_hotkeys is not null) _hotkeys.IsCapturing = false; }
-    private void HotkeyCaptureKeyDown(object sender, KeyRoutedEventArgs args)
-    {
-        if (args.Key is VirtualKey.Tab or VirtualKey.Escape) return;
+        binding = new(profileId, HotkeyModifiers.None, 0) { Id = id, Action = action };
+        if (args.Key is VirtualKey.Tab or VirtualKey.Escape) return false;
         static bool Down(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
         var modifiers = HotkeyModifiers.None;
         if (Down(VirtualKey.Control)) modifiers |= HotkeyModifiers.Control;
@@ -351,35 +860,9 @@ public sealed partial class MainWindow
         if (Down(VirtualKey.Shift)) modifiers |= HotkeyModifiers.Shift;
         if (Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows)) modifiers |= HotkeyModifiers.Windows;
         args.Handled = true;
-        var gesture = new ProfileHotkeyBinding(Guid.Empty, modifiers, (uint)args.Key) { Id = _editingHotkeyId ?? Guid.NewGuid(), Action = HotkeyAction.OpenDisplayCore };
-        try { HotkeyService.Validate(gesture); _capturedHotkey = gesture; HotkeyCapture.Text = HotkeyNavigation.Gesture(gesture); HotkeyEditorError.Text = ""; }
-        catch (HotkeyConfigurationException) { HotkeyCapture.PlaceholderText = "Press a modifier and a key…"; }
-    }
-    private void ClearHotkeyClicked(object sender, RoutedEventArgs args) { _capturedHotkey = null; HotkeyCapture.Text = ""; HotkeyCapture.Focus(FocusState.Programmatic); }
-    private async void CancelHotkeyClicked(object sender, RoutedEventArgs args) => await CloseHotkeyEditorAsync();
-    private async Task CloseHotkeyEditorAsync()
-    { _hotkeyEditorOpen = false; _capturedHotkey = null; await SetDrawerAsync(HotkeyDrawer, HotkeyListHost, HotkeyBody, HotkeyListColumn, HotkeyDrawerColumn, false); NewHotkeyButton.Focus(FocusState.Programmatic); }
-    private async void SaveHotkeyClicked(object sender, RoutedEventArgs args)
-    {
-        if (_hotkeys is null || _capturedHotkey is null) { HotkeyEditorError.Text = "Record a shortcut first."; return; }
-        SaveHotkeyButton.IsEnabled = false;
-        try
-        {
-            var action = (HotkeyAction)HotkeyActionSelector.SelectedIndex;
-            var profile = HotkeyProfileSelector.SelectedItem is ComboBoxItem { Tag: Guid id } ? id : Guid.Empty;
-            var binding = _capturedHotkey with { Action = action, ProfileId = action == HotkeyAction.ApplyProfile ? profile : Guid.Empty };
-            var result = await _hotkeys.SetBindingAsync(binding, _lifetime.Token);
-            if (!result.Succeeded) { HotkeyEditorError.Text = string.Join(" ", result.Warnings); return; }
-            RenderHotkeys(); await CloseHotkeyEditorAsync();
-        }
-        catch (Exception ex) { if (!_closed) HotkeyEditorError.Text = ex.Message; }
-        finally { if (!_closed) SaveHotkeyButton.IsEnabled = true; }
-    }
-    private async void DeleteHotkeyClicked(object sender, RoutedEventArgs args)
-    {
-        if (_hotkeys is null || sender is not MenuFlyoutItem { Tag: Guid id }) return;
-        if (!await ConfirmAsync("Delete hotkey?", "This shortcut will be unregistered.", "Delete")) return;
-        try { await _hotkeys.ClearBindingAsync(id, _lifetime.Token); RenderHotkeys(); }
-        catch (Exception ex) { ShowMessage("Unable to delete hotkey", ex.Message, InfoBarSeverity.Error); }
+        var candidate = new ProfileHotkeyBinding(profileId, modifiers, (uint)args.Key)
+            { Id = id, Action = action };
+        try { HotkeyService.Validate(candidate); binding = candidate; return true; }
+        catch (HotkeyConfigurationException) { return false; }
     }
 }

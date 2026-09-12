@@ -37,11 +37,14 @@ public sealed class HotkeyTests
         var store = new Store();
         using var service = new HotkeyService(store, new Registrar());
         await service.InitializeAsync([first, second]);
-        await service.SetBindingAsync(new(first, HotkeyModifiers.Control, 0x31));
+        var owner = new ProfileHotkeyBinding(first, HotkeyModifiers.Control, 0x31);
+        await service.SetBindingAsync(owner);
 
-        await Assert.ThrowsExceptionAsync<HotkeyConfigurationException>(() =>
-            service.SetBindingAsync(new(second, HotkeyModifiers.Control, 0x31)));
+        var result = await service.SetBindingAsync(
+            new(second, HotkeyModifiers.Control, 0x31));
 
+        Assert.AreEqual(HotkeyAvailabilityKind.InternalConflict, result.Availability.Kind);
+        Assert.AreEqual(owner.Id, result.Availability.OwningBindingId);
         Assert.AreEqual(1, store.Items.Count);
         Assert.AreEqual(first, store.Items.Single().ProfileId);
     }
@@ -77,7 +80,8 @@ public sealed class HotkeyTests
         var result = await service.InitializeAsync([profile]);
 
         Assert.IsFalse(result.Succeeded);
-        StringAssert.Contains(result.Warnings.Single(), "gesture already in use");
+        Assert.AreEqual("A saved shortcut could not be registered.", result.Warnings.Single());
+        Assert.IsFalse(result.Warnings.Single().Contains(profile.ToString(), StringComparison.OrdinalIgnoreCase));
         Assert.AreEqual(profile, service.Bindings.Single().ProfileId);
     }
 

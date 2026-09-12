@@ -9,11 +9,19 @@ public sealed record WallpaperImageMetadata(string Path, string FileName, uint W
 public sealed record WallpaperLibraryEntry(WallpaperLibraryItem Item, bool IsAvailable);
 public sealed record WallpaperImportResult(int Added, int AlreadyImported, int Unsupported, IReadOnlyList<string> Failed);
 public sealed record WallpaperApplyResult(bool Succeeded, string Message);
+public sealed record WallpaperTargetApplyResult(DisplayIdentity DisplayId, bool Succeeded, string Message);
+public sealed record WallpaperBatchApplyResult(IReadOnlyList<WallpaperTargetApplyResult> Results)
+{
+    public bool Succeeded => Results.Count > 0 && Results.All(result => result.Succeeded);
+    public int SucceededCount => Results.Count(result => result.Succeeded);
+    public int FailedCount => Results.Count - SucceededCount;
+}
 
 public sealed class WallpaperLibrarySelection
 {
     private readonly HashSet<Guid> _selected = [];
     public bool IsActive { get; private set; }
+    public bool HasSelection => IsActive && _selected.Count > 0;
     public IReadOnlySet<Guid> Selected => _selected;
 
     public void Begin()
@@ -26,6 +34,7 @@ public sealed class WallpaperLibrarySelection
     {
         if (!IsActive || id == Guid.Empty) return false;
         if (!_selected.Add(id)) _selected.Remove(id);
+        if (_selected.Count == 0) IsActive = false;
         return true;
     }
 
@@ -34,6 +43,19 @@ public sealed class WallpaperLibrarySelection
         _selected.Clear();
         IsActive = false;
     }
+}
+
+public sealed class WallpaperInteractionState
+{
+    public Guid? ApplySelection { get; private set; }
+    public WallpaperLibrarySelection Removal { get; } = new();
+
+    public void EnterPage() => Removal.Cancel();
+    public void SelectForApply(Guid id)
+    {
+        if (id != Guid.Empty) ApplySelection = id;
+    }
+    public void ClearApply() => ApplySelection = null;
 }
 
 public interface IWallpaperImageCatalog
@@ -163,6 +185,21 @@ public sealed class WallpaperApplyService(IDisplayProvider displays, IWallpaperP
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
+    public async Task<WallpaperBatchApplyResult> ApplyManyAsync(
+        IEnumerable<DisplayIdentity> targetIds, WallpaperLibraryItem image,
+        DisplaySnapshot snapshot, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(targetIds);
+        var results = new List<WallpaperTargetApplyResult>();
+        foreach (var targetId in targetIds.Distinct())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = await ApplyAsync(targetId, image, snapshot, cancellationToken);
+            results.Add(new(targetId, result.Succeeded, result.Message));
+        }
+        return new(results.AsReadOnly());
+    }
+
     public async Task<WallpaperApplyResult> ApplyAsync(DisplayIdentity targetId, WallpaperLibraryItem image,
         DisplaySnapshot snapshot, CancellationToken cancellationToken = default)
     {
@@ -172,7 +209,7 @@ public sealed class WallpaperApplyService(IDisplayProvider displays, IWallpaperP
         try
         {
             if (!Path.IsPathFullyQualified(image.Path) || !files.IsSupported(image.Path) || !files.FileExists(image.Path))
-                return new(false, "The selected wallpaper file is unavailable.");
+                return new(false, "The original image can no longer be found on this PC.");
             try
             {
                 var metadata = await files.InspectAsync(image.Path, cancellationToken);
@@ -184,14 +221,16 @@ public sealed class WallpaperApplyService(IDisplayProvider displays, IWallpaperP
 
             DisplaySnapshot current;
             try { current = await displays.GetDisplaysAsync(cancellationToken); }
-            catch (DisplayDiscoveryException exception)
-            { return new(false, "Current displays could not be refreshed safely: " + exception.Message); }
+            catch (DisplayDiscoveryException)
+            { return new(false, "DisplayCore couldn't safely refresh the connected displays."); }
             var target = ResolveTarget(targetId, current);
             if (target is null)
                 return new(false, "The selected physical display is disconnected or cannot be resolved safely.");
 
             try { await wallpapers.ApplyAsync(target, image.Path, cancellationToken); }
-            catch (WallpaperException exception) { return new(false, exception.Message); }
+            catch (WallpaperTransientException)
+            { return new(false, "Wallpaper control is temporarily unavailable for that display. Try again in a moment."); }
+            catch (WallpaperException) { return new(false, "Windows couldn't apply the wallpaper to that display."); }
 
             WallpaperInspection readback;
             DisplaySnapshot verifiedSnapshot;
@@ -204,9 +243,10 @@ public sealed class WallpaperApplyService(IDisplayProvider displays, IWallpaperP
                 target = verifiedTarget;
                 readback = await wallpapers.InspectAsync(verifiedSnapshot.Displays, cancellationToken);
             }
-            catch (DisplayDiscoveryException exception)
-            { return new(false, "Wallpaper changed, but current displays could not be refreshed for verification: " + exception.Message); }
-            catch (WallpaperException exception) { return new(false, "Wallpaper changed, but verification failed: " + exception.Message); }
+            catch (DisplayDiscoveryException)
+            { return new(false, "Windows applied the request, but DisplayCore couldn't verify the result."); }
+            catch (WallpaperException)
+            { return new(false, "Windows applied the request, but DisplayCore couldn't verify the result."); }
             var observed = readback.Observations.Where(item => item.EnumerationId == target.Display.EnumerationId).ToArray();
             if (observed.Length != 1 || observed[0].State != WallpaperReadState.Image
                 || !SamePath(observed[0].Path, image.Path))

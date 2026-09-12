@@ -39,8 +39,13 @@ public sealed class WindowsGlobalHotkeyRegistrar : IGlobalHotkeyRegistrar
         if (same.Key != 0) { _registrations[same.Key] = binding; return new(true); }
         var id = _nextId++;
         if (!RegisterHotKey(_window, id, (uint)binding.Modifiers | NoRepeat, binding.VirtualKey))
+        {
+            var error = Marshal.GetLastWin32Error();
             return new(false, "Windows rejected the hotkey: "
-                + new Win32Exception(Marshal.GetLastWin32Error()).Message + ".");
+                + new Win32Exception(error).Message + ".",
+                error == 1409 ? NativeHotkeyFailureKind.ExternalConflict
+                    : NativeHotkeyFailureKind.RegistrationFailure);
+        }
         _registrations.Add(id, binding);
         _logger.LogDebug("Global hotkey registered for action {Action}.", binding.Action);
         return new(true);
