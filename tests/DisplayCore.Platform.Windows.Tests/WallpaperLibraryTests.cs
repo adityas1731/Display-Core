@@ -164,6 +164,52 @@ public sealed class WallpaperLibraryTests
     }
 
     [TestMethod]
+    public void Wallpaper_tile_selects_for_apply_and_checks_the_removal_selector()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var state = new WallpaperInteractionState();
+
+        state.SelectTile(first);
+        Assert.AreEqual(first, state.ApplySelection);
+        CollectionAssert.AreEqual(new[] { first }, state.Removal.Selected.ToArray());
+        Assert.IsTrue(state.Removal.IsActive);
+
+        state.SelectTile(second);
+        Assert.AreEqual(second, state.ApplySelection);
+        CollectionAssert.AreEquivalent(new[] { first, second }, state.Removal.Selected.ToArray());
+
+        state.SelectTile(first);
+        Assert.AreEqual(first, state.ApplySelection);
+        CollectionAssert.AreEquivalent(new[] { first, second }, state.Removal.Selected.ToArray());
+    }
+
+    [TestMethod]
+    public void Bulk_removal_selection_can_select_and_clear_the_visible_subset()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var hidden = Guid.NewGuid();
+        var state = new WallpaperInteractionState();
+        var apply = Guid.NewGuid();
+        state.SelectForApply(apply);
+
+        state.Removal.Select([first, second, hidden]);
+        CollectionAssert.AreEquivalent(new[] { first, second, hidden },
+            state.Removal.Selected.ToArray());
+
+        state.Removal.Deselect([first, second]);
+        CollectionAssert.AreEqual(new[] { hidden }, state.Removal.Selected.ToArray());
+        Assert.IsTrue(state.Removal.IsActive);
+        Assert.AreEqual(apply, state.ApplySelection);
+
+        state.Removal.Deselect([hidden]);
+        Assert.IsFalse(state.Removal.IsActive);
+        Assert.AreEqual(0, state.Removal.Selected.Count);
+        Assert.AreEqual(apply, state.ApplySelection);
+    }
+
+    [TestMethod]
     public async Task Removing_library_items_persists_without_deleting_source_and_reimport_works()
     {
         var directory = TemporaryDirectory();

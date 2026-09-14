@@ -92,7 +92,7 @@ public static class DashboardPresentation
 
 public static class DrawerPresentation
 {
-    public const double OverlayBreakpoint = 700;
+    public const double OverlayBreakpoint = 1040;
     public static bool UsesOverlay(double availableWidth) => availableWidth < OverlayBreakpoint;
 }
 
@@ -138,15 +138,35 @@ public static class TopologyViewportPresentation
 
 public readonly record struct WallpaperGalleryLayout(int Columns, double ItemWidth)
 {
-    public const double TargetItemWidth = 230;
-    public const double GapAllowance = 12;
+    public const double TargetItemWidth = 210;
+    public const double ItemSpacing = 12;
+    public const double ViewportAllowance = 24;
+    public const double MinimumItemWidth = 160;
+    public const double CardChromeHeight = 92;
+    public const double MinimumPreviewHeight = 104;
+    public const double MaximumPreviewHeight = 168;
 
     public static WallpaperGalleryLayout Measure(double availableWidth)
     {
         if (!double.IsFinite(availableWidth) || availableWidth <= 0) return new(3, TargetItemWidth);
-        var columns = Math.Clamp((int)Math.Floor((availableWidth + GapAllowance) / TargetItemWidth), 2, 5);
-        return new(columns, Math.Max(160, availableWidth / columns));
+        var usableWidth = Math.Max(MinimumItemWidth, availableWidth - ViewportAllowance);
+        var columns = Math.Clamp(
+            (int)Math.Floor((usableWidth + ItemSpacing) / (TargetItemWidth + ItemSpacing)), 1, 5);
+        return new(columns, Math.Max(MinimumItemWidth, usableWidth / columns));
     }
+
+    public static double CardWidth(double itemWidth) =>
+        Math.Max(MinimumItemWidth, itemWidth - ItemSpacing);
+
+    public static double PreviewHeight(double itemWidth) =>
+        Math.Clamp(CardWidth(itemWidth) * 9d / 16d,
+            MinimumPreviewHeight, MaximumPreviewHeight);
+
+    public static double CardHeight(double itemWidth) =>
+        PreviewHeight(itemWidth) + CardChromeHeight;
+
+    public static double ItemHeight(double itemWidth) =>
+        CardHeight(itemWidth) + ItemSpacing;
 }
 
 public static class WallpaperSelectionPresentation
@@ -161,8 +181,8 @@ public static class ProfilePreviewPresentation
     public const double DashboardMinimumWidth = 148;
     public const double DashboardMaximumWidth = 180;
     public const double DashboardHeight = 94;
-    public const double ProfilesMinimumWidth = 250;
-    public const double ProfilesMaximumWidth = 420;
+    public const double ProfilesMinimumWidth = 200;
+    public const double ProfilesMaximumWidth = 380;
     public const double ProfilesHeight = 150;
     public const double ProfilesRowMaximumWidth = 1080;
 
@@ -170,7 +190,7 @@ public static class ProfilePreviewPresentation
         ResponsiveWidth(availableWidth, .48, DashboardMinimumWidth, DashboardMaximumWidth);
 
     public static double ProfilesWidth(double availableWidth) =>
-        ResponsiveWidth(availableWidth, .4, ProfilesMinimumWidth, ProfilesMaximumWidth);
+        ResponsiveWidth(availableWidth, .36, ProfilesMinimumWidth, ProfilesMaximumWidth);
 
     public static int DecodePixelWidth(int requestedWidth) => requestedWidth switch
     {

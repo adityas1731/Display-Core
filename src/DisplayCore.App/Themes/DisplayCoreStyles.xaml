@@ -233,6 +233,14 @@
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
         <Setter Property="TextWrapping" Value="NoWrap" />
     </Style>
+    <Style x:Key="DisplayCoreUtilityLabelTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
+        <Setter Property="FontSize" Value="15" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="LineHeight" Value="22" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
+        <Setter Property="TextWrapping" Value="NoWrap" />
+    </Style>
     <Style x:Key="DisplayCoreSurfaceStyle" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceBrush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
@@ -365,8 +373,9 @@
     </Style>
     <Style x:Key="DisplayCoreWallpaperTileSelectedButtonStyle" TargetType="Button"
            BasedOn="{StaticResource DisplayCoreWallpaperTileButtonStyle}">
-        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreAccentBorderBrush}" />
-        <Setter Property="BorderThickness" Value="2" />
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreDisplaySelectedBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
     </Style>
     <Style x:Key="DisplayCoreWallpaperSelectionButtonStyle" TargetType="Button">
         <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceBrush}" />
@@ -467,6 +476,7 @@
         <Setter Property="MinWidth" Value="0" />
         <Setter Property="MinHeight" Value="34" />
         <Setter Property="Padding" Value="8,6" />
+        <Setter Property="Margin" Value="3" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Center" />
         <Setter Property="Template">
@@ -477,13 +487,13 @@
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal" />
-                                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Root.Background" Value="{ThemeResource DisplayCoreSurfaceHoverBrush}" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Root.Opacity" Value=".86" /></VisualState.Setters></VisualState>
                                 <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Root.Opacity" Value=".72" /></VisualState.Setters></VisualState>
                                 <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value=".42" /></VisualState.Setters></VisualState>
                             </VisualStateGroup>
                             <VisualStateGroup x:Name="CheckStates">
-                                <VisualState x:Name="Unchecked" />
-                                <VisualState x:Name="Checked"><VisualState.Setters><Setter Target="Presenter.Foreground" Value="{ThemeResource DisplayCoreSegmentSelectedTextBrush}" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Unchecked"><VisualState.Setters><Setter Target="Root.Background" Value="Transparent" /><Setter Target="Presenter.Foreground" Value="{ThemeResource DisplayCoreTextSecondaryBrush}" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Checked"><VisualState.Setters><Setter Target="Root.Background" Value="{ThemeResource DisplayCoreSegmentSelectedBrush}" /><Setter Target="Presenter.Foreground" Value="{ThemeResource DisplayCoreSegmentSelectedTextBrush}" /></VisualState.Setters></VisualState>
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
                         <ContentPresenter x:Name="Presenter" Content="{TemplateBinding Content}"

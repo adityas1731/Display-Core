@@ -108,15 +108,19 @@ public sealed partial class MainWindow
         {
             var profile = item.Preview.Profile;
             var summary = new StackPanel { Spacing = 4 };
-            summary.Children.Add(Text(profile.Name, "DisplayCoreProfileNameTextStyle"));
+            var profileName = Text(profile.Name, "DisplayCoreProfileNameTextStyle");
+            profileName.TextWrapping = TextWrapping.NoWrap;
+            profileName.TextTrimming = TextTrimming.CharacterEllipsis;
+            summary.Children.Add(profileName);
             summary.Children.Add(Text(item.Preview.EnabledCount + (item.Preview.EnabledCount == 1 ? " display" : " displays"), "DisplayCoreMetadataTextStyle"));
             if (item.MatchesCurrent) summary.Children.Add(Text("Current", "DisplayCoreMetadataTextStyle"));
             if (item.IsLastApplied && item.MatchesCurrent) summary.Children.Add(Text("Verified", "DisplayCoreMetadataTextStyle"));
-            var row = new Grid { ColumnSpacing = 10, MinHeight = ProfilePreviewPresentation.ProfilesHeight };
+            var row = new Grid { ColumnSpacing = 10, RowSpacing = 8,
+                MinHeight = ProfilePreviewPresentation.ProfilesHeight };
+            row.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+            row.RowDefinitions.Add(new() { Height = GridLength.Auto });
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(1.15, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(70) });
             row.ColumnDefinitions.Add(new() { Width = new GridLength(34) });
             row.ColumnDefinitions.Add(new() { Width = new GridLength(34) });
             var preview = new ProfileTopologyPreviewSurface
@@ -127,9 +131,18 @@ public sealed partial class MainWindow
                 VerticalAlignment = VerticalAlignment.Center
             };
             _profilePreviews.Add(preview);
-            preview.Show(item.Preview, _topology.Displays); row.Children.Add(preview);
+            preview.Show(item.Preview, _topology.Displays);
+            Grid.SetRowSpan(preview, 2);
+            row.Children.Add(preview);
             summary.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(summary, 1); row.Children.Add(summary);
+            var actionBand = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Bottom
+            };
             var shortcut = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -138,22 +151,24 @@ public sealed partial class MainWindow
             };
             _profileHotkeyHosts[profile.Id] = shortcut;
             PopulateProfileHotkeyHost(shortcut, profile.Id);
-            Grid.SetColumn(shortcut, 2);
-            row.Children.Add(shortcut);
+            actionBand.Children.Add(shortcut);
             if (!item.MatchesCurrent)
             {
                 var apply = ProfileButton("Apply", profile.Id);
                 apply.Click += ApplyProfileClicked;
-                apply.HorizontalAlignment = HorizontalAlignment.Stretch;
-                Grid.SetColumn(apply, 3);
-                row.Children.Add(apply);
+                actionBand.Children.Add(apply);
             }
-            var rename = IconButton("\uE70F", "Edit profile", profile.Id, RenameProfileClicked);
-            Grid.SetColumn(rename, 4);
+            Grid.SetColumn(actionBand, 1);
+            Grid.SetRow(actionBand, 1);
+            row.Children.Add(actionBand);
+            var rename = IconButton("DisplayCoreEditIconSource", "Edit profile", profile.Id, RenameProfileClicked);
+            Grid.SetColumn(rename, 2);
+            Grid.SetRowSpan(rename, 2);
             row.Children.Add(rename);
-            var delete = IconButton("\uE74D", "Delete profile", profile.Id, DeleteProfileClicked);
+            var delete = IconButton("DisplayCoreDeleteIconSource", "Delete profile", profile.Id, DeleteProfileClicked);
             delete.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreDangerIconActionButtonStyle"];
-            Grid.SetColumn(delete, 5);
+            Grid.SetColumn(delete, 3);
+            Grid.SetRowSpan(delete, 2);
             row.Children.Add(delete);
             var profileRow = new Border
             {
@@ -179,7 +194,10 @@ public sealed partial class MainWindow
             _dashboardProfilePreviews.Add(quickPreview);
             quickPreview.Show(item.Preview, _topology.Displays); quick.Children.Add(quickPreview);
             var quickSummary = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-            quickSummary.Children.Add(Text(profile.Name, "DisplayCoreBodyStrongTextStyle"));
+            var quickName = Text(profile.Name, "DisplayCoreBodyStrongTextStyle");
+            quickName.TextWrapping = TextWrapping.NoWrap;
+            quickName.TextTrimming = TextTrimming.CharacterEllipsis;
+            quickSummary.Children.Add(quickName);
             quickSummary.Children.Add(Text(item.Preview.EnabledCount + (item.Preview.EnabledCount == 1 ? " display" : " displays"), "DisplayCoreMetadataTextStyle"));
             if (item.MatchesCurrent) quickSummary.Children.Add(Text("Current", "DisplayCoreMetadataTextStyle"));
             Grid.SetColumn(quickSummary, 1); quick.Children.Add(quickSummary);
@@ -215,12 +233,12 @@ public sealed partial class MainWindow
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
         return button;
     }
-    private static Button IconButton(string glyph, string name, Guid id, RoutedEventHandler handler)
+    private static Button IconButton(string iconResourceKey, string name, Guid id, RoutedEventHandler handler)
     {
         var button = new Button { Width = 34, Height = 34, Padding = new Thickness(0), Tag = id,
             VerticalAlignment = VerticalAlignment.Center,
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreIconActionButtonStyle"],
-            Content = new FontIcon { Glyph = glyph, FontSize = 13 } };
+            Content = AppIcon(iconResourceKey, 16) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
         ToolTipService.SetToolTip(button, name);
         button.Click += handler;

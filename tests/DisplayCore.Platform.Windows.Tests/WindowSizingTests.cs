@@ -34,8 +34,9 @@ public sealed class WindowSizingTests
     }
 
     [DataTestMethod]
-    [DataRow(699d, true)]
-    [DataRow(700d, false)]
+    [DataRow(700d, true)]
+    [DataRow(1039d, true)]
+    [DataRow(1040d, false)]
     [DataRow(1100d, false)]
     public void Drawer_uses_overlay_only_below_its_usable_split_breakpoint(double width, bool expected)
     {

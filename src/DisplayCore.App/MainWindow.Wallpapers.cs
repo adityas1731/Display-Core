@@ -20,6 +20,7 @@ public sealed partial class MainWindow
     private readonly HashSet<DisplayIdentity> _selectedWallpaperTargets = [];
     private bool _wallpaperTargetsInitialized;
     private bool _removingWallpapers;
+    private double _wallpaperLayoutWidth = double.NaN;
 
     private async void CloseWallpaperPanelClicked(object sender, RoutedEventArgs args)
     {
@@ -63,7 +64,7 @@ public sealed partial class MainWindow
         WallpaperAssignmentPanel.Opacity = 1;
         transform.X = 0;
         if (!open) WallpaperAssignmentPanel.Width = double.NaN;
-        UpdateWallpaperGalleryLayout(WallpaperGallery.ActualWidth);
+        UpdateWallpaperGalleryLayout(WallpaperGalleryAvailableWidth());
     }
     private void RenderWallpapers()
     {
@@ -114,13 +115,16 @@ public sealed partial class MainWindow
         UpdateWallpaperRemovalPresentation();
         RenderWallpaperTargets();
         RenderSelectedWallpaper();
+        ScheduleWallpaperGalleryLayout();
     }
 
     private FrameworkElement CreateWallpaperCard(WallpaperLibraryEntry entry)
     {
         var selectedForRemoval = _wallpaperInteraction.Removal.Selected.Contains(entry.Item.Id);
         var content = new Grid { RowSpacing = 7, Margin = new Thickness(2) };
-        content.RowDefinitions.Add(new() { Height = new GridLength(112) });
+        var cardWidth = WallpaperGalleryLayout.CardWidth(_wallpaperTileWidth);
+        var previewHeight = WallpaperGalleryLayout.PreviewHeight(_wallpaperTileWidth);
+        content.RowDefinitions.Add(new() { Height = new GridLength(previewHeight) });
         content.RowDefinitions.Add(new() { Height = GridLength.Auto });
         content.RowDefinitions.Add(new() { Height = GridLength.Auto });
         FrameworkElement preview;
@@ -128,8 +132,8 @@ public sealed partial class MainWindow
         {
             preview = new Image
             {
-                Source = WallpaperImageSourceCache.Get(entry.Item.Path, 180),
-                Stretch = Stretch.Uniform,
+                Source = WallpaperImageSourceCache.Get(entry.Item.Path, 512),
+                Stretch = Stretch.UniformToFill,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Stretch
             };
@@ -148,7 +152,7 @@ public sealed partial class MainWindow
                         Spacing = 5,
                         Children =
                         {
-                            new FontIcon { Glyph = "\uE783", FontSize = 24 },
+                            AppIcon("DisplayCoreUnavailableIconSource", 24),
                             new TextBlock { Text = "Unavailable", FontSize = 12 }
                         }
                     }
@@ -211,11 +215,7 @@ public sealed partial class MainWindow
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources[selectedForRemoval
                 ? "DisplayCoreWallpaperSelectionCheckedButtonStyle"
                 : "DisplayCoreWallpaperSelectionButtonStyle"],
-            Content = new FontIcon
-            {
-                Glyph = selectedForRemoval ? "\uE73E" : string.Empty,
-                FontSize = 11
-            }
+            Content = selectedForRemoval ? AppIcon("DisplayCoreCheckIconSource", 11) : null
         };
         selector.Click += WallpaperSelectionClicked;
         AutomationProperties.SetName(selector, selectedForRemoval
@@ -224,9 +224,10 @@ public sealed partial class MainWindow
         return new Grid
         {
             Tag = entry.Item.Id,
-            Width = Math.Max(160, _wallpaperTileWidth - 12),
-            Height = 204,
-            Margin = new Thickness(0, 0, 10, 10),
+            Width = cardWidth,
+            Height = WallpaperGalleryLayout.CardHeight(_wallpaperTileWidth),
+            Margin = new Thickness(0, 0, WallpaperGalleryLayout.ItemSpacing,
+                WallpaperGalleryLayout.ItemSpacing),
             Children = { button, selector }
         };
     }
@@ -293,9 +294,10 @@ public sealed partial class MainWindow
     private async void WallpaperSelectedClicked(object sender, RoutedEventArgs args)
     {
         if (sender is not Button { Tag: Guid id }) return;
-        _wallpaperInteraction.SelectForApply(id);
+        _wallpaperInteraction.SelectTile(id);
         if (_selectedWallpaperTargets.Count == 0) RenderWallpaperTargets();
         UpdateWallpaperCardSelection();
+        UpdateWallpaperRemovalPresentation();
         RenderSelectedWallpaper();
         if (!_wallpaperPanelOpen) await SetWallpaperPanelAsync(true);
     }
@@ -311,6 +313,22 @@ public sealed partial class MainWindow
     private void CancelWallpaperSelectionClicked(object sender, RoutedEventArgs args)
     {
         _wallpaperInteraction.Removal.Cancel();
+        UpdateWallpaperRemovalPresentation();
+    }
+
+    private void SelectAllWallpapersClicked(object sender, RoutedEventArgs args)
+    {
+        var visibleIds = WallpaperGallery.Items.OfType<Grid>()
+            .Select(card => card.Tag)
+            .OfType<Guid>()
+            .ToArray();
+        if (visibleIds.Length == 0) return;
+
+        if (visibleIds.All(_wallpaperInteraction.Removal.Selected.Contains))
+            _wallpaperInteraction.Removal.Deselect(visibleIds);
+        else
+            _wallpaperInteraction.Removal.Select(visibleIds);
+
         UpdateWallpaperRemovalPresentation();
     }
 
@@ -349,7 +367,18 @@ public sealed partial class MainWindow
     private void UpdateWallpaperRemovalPresentation()
     {
         var count = _wallpaperInteraction.Removal.Selected.Count;
-        WallpaperRemovalToolbar.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var visibleIds = WallpaperGallery.Items.OfType<Grid>()
+            .Select(card => card.Tag)
+            .OfType<Guid>()
+            .ToArray();
+        var hasVisibleWallpapers = visibleIds.Length > 0;
+        var allVisibleSelected = hasVisibleWallpapers
+            && visibleIds.All(_wallpaperInteraction.Removal.Selected.Contains);
+        WallpaperRemovalToolbar.Visibility = hasVisibleWallpapers ? Visibility.Visible : Visibility.Collapsed;
+        SelectAllWallpapersButton.Content = allVisibleSelected ? "Clear visible" : "Select all";
+        DeleteSelectedWallpapersButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        WallpaperSelectionCount.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        CancelWallpaperSelectionButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         WallpaperSelectionCount.Text = count == 1 ? "1 selected" : $"{count} selected";
         DeleteSelectedWallpapersButton.IsEnabled = !_removingWallpapers && count > 0;
         foreach (var card in WallpaperGallery.Items.OfType<Grid>())
@@ -360,7 +389,7 @@ public sealed partial class MainWindow
             selector.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources[selected
                 ? "DisplayCoreWallpaperSelectionCheckedButtonStyle"
                 : "DisplayCoreWallpaperSelectionButtonStyle"];
-            selector.Content = new FontIcon { Glyph = selected ? "\uE73E" : string.Empty, FontSize = 11 };
+            selector.Content = selected ? AppIcon("DisplayCoreCheckIconSource", 11) : null;
             AutomationProperties.SetName(selector, selected
                 ? "Deselect wallpaper" : "Select wallpaper for removal");
             ToolTipService.SetToolTip(selector, selected ? "Deselect" : "Select for removal");
@@ -581,22 +610,52 @@ public sealed partial class MainWindow
     private void WallpaperBodySizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (_wallpaperPanelOpen) _ = SetWallpaperPanelAsync(true, animate: false);
-        else UpdateWallpaperGalleryLayout(WallpaperGallery.ActualWidth);
+        else UpdateWallpaperGalleryLayout(WallpaperGalleryHost.ActualWidth);
+    }
+
+    private void WallpaperGalleryLoaded(object sender, RoutedEventArgs args) =>
+        ScheduleWallpaperGalleryLayout();
+
+    private void WallpaperGalleryLayoutUpdated(object? sender, object args)
+    {
+        var width = WallpaperGalleryAvailableWidth();
+        if (width <= 0 || Math.Abs(width - _wallpaperLayoutWidth) < .5) return;
+        UpdateWallpaperGalleryLayout(width);
     }
 
     private void WallpaperGallerySizeChanged(object sender, SizeChangedEventArgs args) =>
         UpdateWallpaperGalleryLayout(args.NewSize.Width);
 
+    private void ScheduleWallpaperGalleryLayout()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+            UpdateWallpaperGalleryLayout(WallpaperGalleryAvailableWidth()));
+    }
+
+    private double WallpaperGalleryAvailableWidth() => WallpaperGalleryHost.ActualWidth > 0
+        ? WallpaperGalleryHost.ActualWidth
+        : WallpaperGallery.ActualWidth;
+
     private void UpdateWallpaperGalleryLayout(double availableWidth)
     {
+        if (!double.IsFinite(availableWidth) || availableWidth <= 0) return;
         var layout = WallpaperGalleryLayout.Measure(availableWidth);
+        _wallpaperLayoutWidth = availableWidth;
         _wallpaperTileWidth = layout.ItemWidth;
         if (WallpaperGallery.ItemsPanelRoot is ItemsWrapGrid panel)
         {
             panel.ItemWidth = layout.ItemWidth;
-            panel.ItemHeight = 216;
+            panel.ItemHeight = WallpaperGalleryLayout.ItemHeight(layout.ItemWidth);
+            panel.MaximumRowsOrColumns = layout.Columns;
         }
-        foreach (var item in WallpaperGallery.Items.OfType<FrameworkElement>())
-            item.Width = Math.Max(160, layout.ItemWidth - 12);
+        foreach (var item in WallpaperGallery.Items.OfType<Grid>())
+        {
+            item.Width = WallpaperGalleryLayout.CardWidth(layout.ItemWidth);
+            item.Height = WallpaperGalleryLayout.CardHeight(layout.ItemWidth);
+            if (item.Children.FirstOrDefault() is Button { Content: Grid content }
+                && content.RowDefinitions.Count > 0)
+                content.RowDefinitions[0].Height = new GridLength(
+                    WallpaperGalleryLayout.PreviewHeight(layout.ItemWidth));
+        }
     }
 }

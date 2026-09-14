@@ -38,6 +38,20 @@ public sealed class WallpaperLibrarySelection
         return true;
     }
 
+    public void Select(IEnumerable<Guid> ids)
+    {
+        foreach (var id in ids.Where(id => id != Guid.Empty))
+            _selected.Add(id);
+        IsActive = _selected.Count > 0;
+    }
+
+    public void Deselect(IEnumerable<Guid> ids)
+    {
+        foreach (var id in ids)
+            _selected.Remove(id);
+        IsActive = _selected.Count > 0;
+    }
+
     public void Cancel()
     {
         _selected.Clear();
@@ -55,6 +69,14 @@ public sealed class WallpaperInteractionState
     {
         if (id != Guid.Empty) ApplySelection = id;
     }
+
+    public void SelectTile(Guid id)
+    {
+        if (id == Guid.Empty) return;
+        SelectForApply(id);
+        Removal.Select([id]);
+    }
+
     public void ClearApply() => ApplySelection = null;
 }
 

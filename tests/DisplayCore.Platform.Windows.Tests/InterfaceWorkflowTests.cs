@@ -183,11 +183,11 @@ public sealed class InterfaceWorkflowTests
         Assert.AreEqual(expected, ProfilePreviewPresentation.DashboardWidth(available), .001);
 
     [DataTestMethod]
-    [DataRow(0d, 420d)]
-    [DataRow(500d, 250d)]
-    [DataRow(700d, 280d)]
-    [DataRow(875d, 350d)]
-    [DataRow(1200d, 420d)]
+    [DataRow(0d, 380d)]
+    [DataRow(500d, 200d)]
+    [DataRow(700d, 252d)]
+    [DataRow(875d, 315d)]
+    [DataRow(1200d, 380d)]
     public void Profiles_page_preview_width_scales_proportionally_within_bounds(double available, double expected) =>
         Assert.AreEqual(expected, ProfilePreviewPresentation.ProfilesWidth(available), .001);
 
@@ -326,7 +326,7 @@ public sealed class InterfaceWorkflowTests
 
     [DataTestMethod]
     [DataRow(700d, 3)]
-    [DataRow(900d, 3)]
+    [DataRow(900d, 4)]
     [DataRow(1050d, 4)]
     [DataRow(1200d, 5)]
     [DataRow(1800d, 5)]
@@ -334,7 +334,48 @@ public sealed class InterfaceWorkflowTests
     {
         var layout = WallpaperGalleryLayout.Measure(width);
         Assert.AreEqual(expectedColumns, layout.Columns);
-        Assert.AreEqual(width / expectedColumns, layout.ItemWidth, .001);
+        Assert.AreEqual((width - WallpaperGalleryLayout.ViewportAllowance) / expectedColumns,
+            layout.ItemWidth, .001);
+        Assert.IsTrue(layout.Columns * layout.ItemWidth <=
+            width - WallpaperGalleryLayout.ViewportAllowance + .001);
+    }
+
+    [TestMethod]
+    public void Wallpaper_gallery_reserves_room_for_scrollbar_and_item_gutters()
+    {
+        var layout = WallpaperGalleryLayout.Measure(700);
+
+        var contentWidth = layout.Columns *
+            (layout.ItemWidth - WallpaperGalleryLayout.ItemSpacing);
+        var gutterWidth = layout.Columns * WallpaperGalleryLayout.ItemSpacing;
+
+        Assert.AreEqual(3, layout.Columns);
+        Assert.IsTrue(contentWidth + gutterWidth <=
+            700 - WallpaperGalleryLayout.ViewportAllowance + .001);
+    }
+
+    [DataTestMethod]
+    [DataRow(520d, 2)]
+    [DataRow(700d, 3)]
+    [DataRow(1050d, 4)]
+    [DataRow(1800d, 5)]
+    public void Wallpaper_gallery_cards_fill_their_responsive_slots(double width, int columns)
+    {
+        var layout = WallpaperGalleryLayout.Measure(width);
+        var occupiedWidth = layout.Columns
+            * (WallpaperGalleryLayout.CardWidth(layout.ItemWidth)
+                + WallpaperGalleryLayout.ItemSpacing);
+
+        Assert.AreEqual(columns, layout.Columns);
+        Assert.AreEqual(width - WallpaperGalleryLayout.ViewportAllowance,
+            occupiedWidth, .001);
+        Assert.IsTrue(WallpaperGalleryLayout.PreviewHeight(layout.ItemWidth)
+            >= WallpaperGalleryLayout.MinimumPreviewHeight);
+        Assert.IsTrue(WallpaperGalleryLayout.PreviewHeight(layout.ItemWidth)
+            <= WallpaperGalleryLayout.MaximumPreviewHeight);
+        Assert.AreEqual(WallpaperGalleryLayout.CardHeight(layout.ItemWidth)
+            + WallpaperGalleryLayout.ItemSpacing,
+            WallpaperGalleryLayout.ItemHeight(layout.ItemWidth), .001);
     }
     [TestMethod]
     public void Wallpaper_removal_selector_is_a_compact_rounded_square()

@@ -11,12 +11,10 @@ using DisplayCore.Core.Wallpapers;
 using DisplayCore.Platform.Windows;
 using DisplayCore.App.Controls;
 using System.Diagnostics;
-using System.Numerics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -52,7 +50,6 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private bool _ready, _pendingRefresh, _closed, _allowClose, _updatingStartup, _updatingAppearance,
         _updatingWallpaperUi, _applyingWallpaper;
     private Storyboard? _refreshAnimation;
-    private Storyboard? _settingsAppearanceAnimation;
     private readonly LatestAppearanceRequest _appearanceRequests = new();
     private ThemeToggleInteraction _themeToggleInteraction;
     private int _themeToggleVersion;
@@ -71,7 +68,6 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     public MainWindow()
     {
         InitializeComponent();
-        ConfigureThemeToggleClip();
         ConfigureHotkeyDisclosure(NewProfileHotkeyExpander, NewProfileHotkeyContent);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
@@ -142,6 +138,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         {
             _wallpaperInteraction.EnterPage();
             RenderWallpapers();
+            ScheduleWallpaperGalleryLayout();
         }
         if (page == "Settings") SyncStartup();
         if (page == "Dashboard") UpdatedText.Text = _manualRefresh.Text;
@@ -283,6 +280,24 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         RenderSelectedDisplay(); RenderKnownDisplays(); RenderWallpapers();
     }
     private Brush ResourceBrush(string key) => Controls.ThemePalette.Brush(PrimaryNavigation, key);
+    private static FrameworkElement AppIcon(string resourceKey, double size)
+    {
+        var data = resourceKey switch
+        {
+            "DisplayCoreCheckIconSource" => "M6.4,13.2 1.8,8.6 3.35,7.05 6.4,10.1 12.65,3.85 14.2,5.4 Z",
+            "DisplayCoreEditIconSource" => "M3,17.25 3,21 6.75,21 17.81,9.94 14.06,6.19 Z M20.71,7.04 C21.1,6.65 21.1,6 20.71,5.63 L18.37,3.29 C18,2.9 17.35,2.9 16.96,3.29 L15.12,5.13 18.87,8.88 Z",
+            "DisplayCoreDeleteIconSource" => "M5,1.5 11,1.5 11,3 14,3 14,4.5 2,4.5 2,3 5,3 Z M3.5,5.5 12.5,5.5 11.75,14.5 4.25,14.5 Z M6,7 6.5,13 7.5,13 7.5,7 Z M8.5,7 8.5,13 9.5,13 10,7 Z",
+            "DisplayCoreUnavailableIconSource" => "M2,2 14,14 12.95,15.05 10.9,13 1,13 1,3.1 0.95,3.05 Z M3.25,4.25 2.5,4.25 2.5,11.5 9.4,11.5 Z M4.1,2 15,2 15,12.9 13.5,11.4 13.5,3.5 5.6,3.5 Z",
+            _ => throw new ArgumentOutOfRangeException(nameof(resourceKey), resourceKey, "Unknown app icon.")
+        };
+        var sourceSize = resourceKey == "DisplayCoreEditIconSource" ? 24 : 16;
+        var icon = (Viewbox)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+            $"<Viewbox xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Stretch='Uniform'>"
+            + $"<PathIcon Width='{sourceSize}' Height='{sourceSize}' Data='{data}' /></Viewbox>");
+        icon.Width = size;
+        icon.Height = size;
+        return icon;
+    }
     private static TextBlock Text(string value, string style = "DisplayCoreBodyTextStyle") => new()
     { Text = value, Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources[style], TextWrapping = TextWrapping.Wrap };
     private static void Property(StackPanel parent, string label, string value)
@@ -449,7 +464,12 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private async Task ShellActionAsync(Func<Task> action)
     { try { await action(); } catch (Exception) { ShowMessage("Couldn't open that location", "Try again from Windows Explorer.", InfoBarSeverity.Warning); } }
     private void SyncStartup()
-    { if (_backgroundSettings is null) return; _updatingStartup = true; StartupToggle.IsOn = _backgroundSettings.StartupEnabled; _updatingStartup = false; }
+    {
+        if (_backgroundSettings is null) return;
+        _updatingStartup = true;
+        StartupToggle.IsOn = _backgroundSettings.StartupEnabled;
+        _updatingStartup = false;
+    }
     private async void StartupToggleChanged(object sender, RoutedEventArgs args)
     {
         if (_updatingStartup || _backgroundSettings is null) return; StartupToggle.IsEnabled = false;
@@ -460,12 +480,6 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                 "DisplayCore couldn't update Start with Windows.", InfoBarSeverity.Error);
         }
         finally { if (!_closed) StartupToggle.IsEnabled = true; }
-    }
-    private void SettingsCategoryChanged(object sender, SelectionChangedEventArgs args)
-    {
-        if (!_ready) return;
-        var panels = new[] { GeneralSettings, StartupSettings, AppearanceSettingsPanel, DiagnosticsSettings, AboutSettings };
-        for (var i = 0; i < panels.Length; i++) panels[i].Visibility = i == SettingsCategory.SelectedIndex ? Visibility.Visible : Visibility.Collapsed;
     }
     private async void GlobalThemeToggleClicked(object sender, RoutedEventArgs args)
     {
@@ -517,9 +531,6 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         ToolTipService.SetToolTip(GlobalThemeToggle, light ? "Switch to Dark" : "Switch to Light");
         RetargetThemeToggle(light);
         PrimaryNavigation.RequestedTheme = preference switch { AppearancePreference.Light => ElementTheme.Light, AppearancePreference.Dark => ElementTheme.Dark, _ => ElementTheme.Default };
-        MoveSegmentIndicator(AppearanceIndicatorTransform,
-            index * 116,
-            ref _settingsAppearanceAnimation);
         _updatingAppearance = false; UpdateTitleBar();
     }
     private void OnActualThemeChanged(FrameworkElement sender, object args)
@@ -536,49 +547,10 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         }
         UpdateTitleBar(); RefreshProfilePreviewThemes(); RefreshWallpaperThemes();
     }
-    private static void MoveSegmentIndicator(TranslateTransform transform, double destination,
-        ref Storyboard? storyboard)
-    {
-        storyboard?.Stop();
-        if (!new UISettings().AnimationsEnabled)
-        {
-            transform.X = destination;
-            return;
-        }
-        if (Math.Abs(transform.X - destination) < .1) return;
-        var origin = transform.X;
-        transform.X = destination;
-        var animation = new DoubleAnimation
-        {
-            From = origin,
-            To = destination,
-            Duration = MotionPresentation.ThemeDuration,
-            EnableDependentAnimation = true,
-            FillBehavior = FillBehavior.Stop,
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        storyboard = new Storyboard();
-        storyboard.Children.Add(animation);
-        Storyboard.SetTarget(animation, transform);
-        Storyboard.SetTargetProperty(animation, "X");
-        storyboard.Begin();
-    }
-
     private void GlobalThemeTogglePointerEntered(object sender, PointerRoutedEventArgs args)
     {
         _themeToggleInteraction = ThemeToggleInteraction.Hover;
         RetargetThemeToggle(GlobalThemeToggle.IsChecked == true);
-    }
-
-    private void ConfigureThemeToggleClip()
-    {
-        var visual = ElementCompositionPreview.GetElementVisual(GlobalThemeClip);
-        var geometry = visual.Compositor.CreateRoundedRectangleGeometry();
-        var radius = new Vector2((float)ThemeTogglePresentation.TrackRadius);
-        geometry.Size = new Vector2((float)ThemeTogglePresentation.TrackWidth,
-            (float)ThemeTogglePresentation.TrackHeight);
-        geometry.CornerRadius = radius;
-        visual.Clip = visual.Compositor.CreateGeometricClip(geometry);
     }
 
     private void GlobalThemeTogglePointerExited(object sender, PointerRoutedEventArgs args)
@@ -603,10 +575,9 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     {
         var version = ++_themeToggleVersion;
         var target = ThemeTogglePresentation.State(light, _themeToggleInteraction);
-        var targetScale = target.MaskWidth / ThemeTogglePresentation.MaskDarkSize;
         var fromDiskX = ThemeTogglePresentation.DarkDiskX + GlobalThemeDiskTransform.X;
-        var fromScale = GlobalThemeMaskScale.ScaleX;
-        var fromMaskY = GlobalThemeMaskTransform.Y;
+        var fromMaskSize = GlobalThemeMask.Width;
+        var fromMaskY = Canvas.GetTop(GlobalThemeMask);
         var fromTrack = GlobalThemeTrackBrush.Color;
         var fromDisk = GlobalThemeDiskBrush.Color;
         var targetTrack = ColorFromArgb(target.TrackColor);
@@ -614,12 +585,12 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         if (!new UISettings().AnimationsEnabled)
         {
             StopThemeToggleAnimation();
-            ApplyThemeToggleFrame(target.DiskX, targetScale, target.MaskY, targetTrack, targetDisk);
+            ApplyThemeToggleFrame(target.DiskX, target.MaskWidth, target.MaskY, targetTrack, targetDisk);
             return;
         }
 
         _themeToggleAnimation = new(version, fromDiskX, target.DiskX,
-            fromScale, targetScale, fromMaskY, target.MaskY,
+            fromMaskSize, target.MaskWidth, fromMaskY, target.MaskY,
             fromTrack, targetTrack, fromDisk, targetDisk);
         _themeToggleClock.Restart();
         CompositionTarget.Rendering -= ThemeToggleRendering;
@@ -639,7 +610,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         var eased = ThemeTogglePresentation.EaseInOut(progress);
         ApplyThemeToggleFrame(
             animation.FromDiskX + ((animation.ToDiskX - animation.FromDiskX) * eased),
-            animation.FromMaskScale + ((animation.ToMaskScale - animation.FromMaskScale) * eased),
+            animation.FromMaskSize + ((animation.ToMaskSize - animation.FromMaskSize) * eased),
             animation.FromMaskY + ((animation.ToMaskY - animation.FromMaskY) * eased),
             LerpColor(animation.FromTrack, animation.ToTrack, eased),
             LerpColor(animation.FromDisk, animation.ToDisk, eased));
@@ -653,12 +624,14 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         _themeToggleAnimation = null;
     }
 
-    private void ApplyThemeToggleFrame(double diskX, double maskScale, double maskY,
+    private void ApplyThemeToggleFrame(double diskX, double maskSize, double maskY,
         Windows.UI.Color track, Windows.UI.Color disk)
     {
         GlobalThemeDiskTransform.X = diskX - ThemeTogglePresentation.DarkDiskX;
-        GlobalThemeMaskScale.ScaleX = GlobalThemeMaskScale.ScaleY = maskScale;
-        GlobalThemeMaskTransform.Y = maskY;
+        GlobalThemeMask.Width = GlobalThemeMask.Height = maskSize;
+        Canvas.SetLeft(GlobalThemeMask,
+            ThemeTogglePresentation.TrackWidth - ThemeTogglePresentation.MaskRight - maskSize);
+        Canvas.SetTop(GlobalThemeMask, maskY);
         GlobalThemeTrackBrush.Color = track;
         GlobalThemeMaskBrush.Color = track;
         GlobalThemeDiskBrush.Color = disk;
@@ -678,8 +651,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         int Version,
         double FromDiskX,
         double ToDiskX,
-        double FromMaskScale,
-        double ToMaskScale,
+        double FromMaskSize,
+        double ToMaskSize,
         double FromMaskY,
         double ToMaskY,
         Windows.UI.Color FromTrack,
