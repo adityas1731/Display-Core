@@ -6,6 +6,20 @@ namespace DisplayCore.App.Controls;
 
 internal static class MonitorPreviewVisual
 {
+    public static void SetWallpaper(Border screen, ImageSource source)
+    {
+        if (screen.Background is ImageBrush existing)
+        {
+            if (!ReferenceEquals(existing.ImageSource, source)) existing.ImageSource = source;
+            return;
+        }
+        screen.Background = new ImageBrush
+        {
+            ImageSource = source, Stretch = Stretch.UniformToFill,
+            AlignmentX = AlignmentX.Center, AlignmentY = AlignmentY.Center
+        };
+    }
+
     public static Border Create(
         double width,
         double height,

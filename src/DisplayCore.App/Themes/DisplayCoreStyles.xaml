@@ -249,27 +249,36 @@
     </Style>
     <Style x:Key="DisplayCoreProfileRowStyle" TargetType="Border"
            BasedOn="{StaticResource DisplayCoreSurfaceStyle}">
-        <Setter Property="CornerRadius" Value="12" />
-        <Setter Property="Padding" Value="16,12" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Padding" Value="12" />
     </Style>
     <Style x:Key="DisplayCoreProfileActionSurfaceStyle" TargetType="Border">
-        <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceSecondaryBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="10" />
-        <Setter Property="Padding" Value="6,5" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
     </Style>
     <Style x:Key="DisplayCoreProfileStateBadgeStyle" TargetType="Border">
-        <Setter Property="Background" Value="{ThemeResource DisplayCoreBadgeBrush}" />
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreAccentSoftBrush}" />
         <Setter Property="CornerRadius" Value="8" />
-        <Setter Property="Padding" Value="7,2" />
+        <Setter Property="Padding" Value="8,2" />
+    </Style>
+    <Style x:Key="DisplayCoreProfileStateTextStyle" TargetType="TextBlock"
+           BasedOn="{StaticResource DisplayCoreMetadataTextStyle}">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreAccentBrush}" />
     </Style>
     <Style x:Key="DisplayCoreProfileEditorSectionStyle" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceSecondaryBrush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="10" />
-        <Setter Property="Padding" Value="14" />
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Padding" Value="16" />
+    </Style>
+    <Style x:Key="DisplayCoreProfileHotkeySectionStyle" TargetType="Border">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="2,0" />
     </Style>
     <Style x:Key="DisplayCoreScrollViewerStyle" TargetType="ScrollViewer">
         <Setter Property="HorizontalScrollMode" Value="Disabled" />
@@ -330,20 +339,28 @@
     </Style>
     <Style x:Key="DisplayCoreHotkeyCaptureButtonStyle" TargetType="Button"
            BasedOn="{StaticResource DisplayCoreSecondaryButtonStyle}">
-        <Setter Property="MinHeight" Value="44" />
-        <Setter Property="Padding" Value="12,8" />
+        <Setter Property="MinHeight" Value="46" />
+        <Setter Property="Padding" Value="14,9" />
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="10" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Left" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="UseSystemFocusVisuals" Value="True" />
     </Style>
-    <Style x:Key="DisplayCoreProfileHotkeyExpanderStyle" TargetType="Expander">
+    <Style x:Key="DisplayCoreDisclosureHeaderButtonStyle" TargetType="Button"
+           BasedOn="{StaticResource DisplayCoreQuietButtonStyle}">
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
-        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="2" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="48" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
     <Style x:Key="DisplayCoreKeycapStyle" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceSecondaryBrush}" />

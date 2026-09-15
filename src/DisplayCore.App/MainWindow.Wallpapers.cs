@@ -21,6 +21,7 @@ public sealed partial class MainWindow
     private bool _wallpaperTargetsInitialized;
     private bool _removingWallpapers;
     private double _wallpaperLayoutWidth = double.NaN;
+    private readonly Dictionary<Guid, (WallpaperLibraryEntry Entry, FrameworkElement Card)> _wallpaperCards = [];
 
     private async void CloseWallpaperPanelClicked(object sender, RoutedEventArgs args)
     {
@@ -53,12 +54,12 @@ public sealed partial class MainWindow
         {
             if (_closed || _drawerVersions[WallpaperAssignmentPanel] != version) return;
             var progress = useMotion ? Math.Min(1, timer.Elapsed.TotalMilliseconds / duration.TotalMilliseconds) : 1;
-            var eased = open ? MotionPresentation.EaseOut(progress) : MotionPresentation.EaseInOut(progress);
+            var eased = MotionPresentation.EaseInOut(progress);
             WallpaperAssignmentColumn.Width = new GridLength(startWidth + (endWidth - startWidth) * eased);
             WallpaperAssignmentPanel.Opacity = open ? eased : 1 - eased;
             transform.X = open ? (1 - eased) * 28 : eased * 28;
             if (progress >= 1) break;
-            await Task.Delay(16);
+            await UiMotion.NextFrameAsync();
         } while (true);
         WallpaperAssignmentPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         WallpaperAssignmentPanel.Opacity = 1;
@@ -106,8 +107,25 @@ public sealed partial class MainWindow
             _wallpaperInteraction.ClearApply();
             if (_wallpaperPanelOpen) _ = SetWallpaperPanelAsync(false);
         }
-        WallpaperGallery.Items.Clear();
-        foreach (var entry in items) WallpaperGallery.Items.Add(CreateWallpaperCard(entry));
+        var cards = new List<object>();
+        foreach (var entry in items)
+        {
+            if (!_wallpaperCards.TryGetValue(entry.Item.Id, out var cached) || cached.Entry != entry)
+            {
+                cached = (entry, CreateWallpaperCard(entry));
+                _wallpaperCards[entry.Item.Id] = cached;
+            }
+            if (cached.Card is Grid card && card.Children[0] is Button { Content: Grid content }
+                && content.Children[0] is Border { Child: Image image } && entry.IsAvailable
+                && WallpaperImageSourceCache.Get(entry.Item.Path, 512) is { } source
+                && !ReferenceEquals(image.Source, source))
+                image.Source = source;
+            cards.Add(cached.Card);
+        }
+        RetainedCollection.Synchronize(WallpaperGallery.Items, cards);
+        foreach (var stale in _wallpaperCards.Keys.Where(id => !libraryIds.Contains(id)).ToArray())
+            _wallpaperCards.Remove(stale);
+        UpdateWallpaperCardSelection();
         WallpaperEmptyText.Text = _wallpaperLibrary.Items.Count == 0
             ? "Import wallpaper files to build your local library."
             : "No imported wallpapers match this search.";
@@ -275,8 +293,9 @@ public sealed partial class MainWindow
         var entry = _wallpaperInteraction.ApplySelection is { } id ? _wallpaperLibrary?.Find(id) : null;
         var available = entry is not null
             && _wallpaperLibrary?.Items.SingleOrDefault(item => item.Item.Id == entry.Id)?.IsAvailable == true;
-        SelectedWallpaperPreview.Source = available
-            ? WallpaperImageSourceCache.Get(entry!.Path, 512) : null;
+        var source = available ? WallpaperImageSourceCache.Get(entry!.Path, 512) : null;
+        if (!ReferenceEquals(SelectedWallpaperPreview.Source, source))
+            SelectedWallpaperPreview.Source = source;
         SelectedWallpaperName.Text = entry?.FileName ?? string.Empty;
         var fileSize = available ? TryGetWallpaperFileSize(entry!.Path) : null;
         SelectedWallpaperDetails.Text = entry is null ? string.Empty
@@ -426,6 +445,15 @@ public sealed partial class MainWindow
         finally
         {
             _removingWallpapers = false;
+            // A failed removal leaves the original cards in the library. Restore the retained
+            // visuals rather than relying on a full gallery reconstruction to undo the animation.
+            foreach (var id in ids)
+                if (_wallpaperCards.TryGetValue(id, out var retained))
+                {
+                    retained.Card.Opacity = 1;
+                    if (retained.Card.RenderTransform is ScaleTransform scale)
+                        scale.ScaleX = scale.ScaleY = 1;
+                }
             if (!_closed) RenderWallpaperLibrary();
         }
     }
@@ -471,7 +499,7 @@ public sealed partial class MainWindow
                     scale.ScaleX = scale.ScaleY = 1 - .04 * eased;
             }
             if (progress >= 1) break;
-            await Task.Delay(16, _lifetime.Token);
+            await UiMotion.NextFrameAsync();
         } while (!_closed);
     }
 

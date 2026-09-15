@@ -50,8 +50,11 @@ public sealed class ProfileTopologyPreviewSurface : Canvas
                     && wallpapers.GetValueOrDefault(identity).CurrentWallpaperAvailable
             }
         }).ToArray() ?? [];
-        var equivalent = _layout.SequenceEqual(next);
-        if (equivalent) return;
+        if (CanReuseVisuals(next))
+        {
+            UpdateContent(next);
+            return;
+        }
         _layout = next;
         RebuildContent();
     }
@@ -62,7 +65,12 @@ public sealed class ProfileTopologyPreviewSurface : Canvas
         var border = ResourceBrush("DisplayCoreBorderBrush");
         foreach (var visual in _visuals)
         {
-            if (!visual.HasWallpaper) visual.Screen.Background = surface;
+            if (new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
+            {
+                visual.Image.Visibility = Visibility.Collapsed;
+            }
+            else visual.Image.Visibility = Visibility.Visible;
+            visual.Screen.Background = surface;
             visual.Screen.BorderBrush = border;
             visual.Caption.Foreground = ResourceBrush(visual.Tile.Display.IsPrimary
                 ? "DisplayCoreAccentBrush" : "DisplayCoreTextSecondaryBrush");
@@ -87,7 +95,16 @@ public sealed class ProfileTopologyPreviewSurface : Canvas
                 ResourceBrush("DisplayCoreBorderBrush"),
                 new Thickness(1),
                 new CornerRadius(6),
-                wallpaper);
+                null);
+            var image = new Image
+            {
+                Source = wallpaper,
+                Stretch = Stretch.UniformToFill,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            screen.Child = image;
             var caption = new TextBlock
             {
                 Text = tile.Display.Name + (tile.Display.IsPrimary ? " · Primary" : string.Empty),
@@ -107,9 +124,49 @@ public sealed class ProfileTopologyPreviewSurface : Canvas
             Grid.SetRow(caption, 1);
             container.Children.Add(caption);
             Children.Add(container);
-            _visuals.Add(new(tile, container, screen, caption, wallpaper is not null));
+            _visuals.Add(new(tile, container, screen, image, caption));
             AutomationProperties.SetName(container,
                 tile.Display.Name + (tile.Display.IsPrimary ? ", primary" : string.Empty));
+        }
+        UpdateGeometry();
+    }
+
+    private bool CanReuseVisuals(IReadOnlyList<NormalizedDisplayTile> next)
+    {
+        if (_visuals.Count != next.Count || _layout.Count != next.Count) return false;
+        for (var index = 0; index < next.Count; index++)
+            if (_layout[index].Display.Identity != next[index].Display.Identity) return false;
+        return true;
+    }
+
+    private void UpdateContent(IReadOnlyList<NormalizedDisplayTile> next)
+    {
+        _layout = next;
+        for (var index = 0; index < next.Count; index++)
+        {
+            var visual = _visuals[index];
+            var tile = next[index];
+            visual.Tile = tile;
+            visual.Caption.Text = tile.Display.Name
+                + (tile.Display.IsPrimary ? " · Primary" : string.Empty);
+            visual.Caption.Foreground = ResourceBrush(tile.Display.IsPrimary
+                ? "DisplayCoreAccentBrush" : "DisplayCoreTextSecondaryBrush");
+            AutomationProperties.SetName(visual.Container,
+                tile.Display.Name + (tile.Display.IsPrimary ? ", primary" : string.Empty));
+
+            if (new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
+            {
+                visual.Image.Visibility = Visibility.Collapsed;
+            }
+            else if (tile.Display.CurrentWallpaperAvailable
+                && WallpaperImageSourceCache.Get(tile.Display.CurrentWallpaperPath, 320) is { } source)
+            {
+                visual.Image.Visibility = Visibility.Visible;
+                if (!ReferenceEquals(visual.Image.Source, source)) visual.Image.Source = source;
+            }
+            // Preserve the last valid source when a display is temporarily absent or Windows is
+            // between wallpaper observations. A later valid path replaces it without blanking first.
+            else visual.Image.Visibility = Visibility.Visible;
         }
         UpdateGeometry();
     }
@@ -133,6 +190,8 @@ public sealed class ProfileTopologyPreviewSurface : Canvas
             var height = Math.Max(1, visual.Tile.Height * unit - 4);
             visual.Screen.Width = width;
             visual.Screen.Height = height;
+            visual.Image.Width = Math.Max(0, width - 2);
+            visual.Image.Height = Math.Max(0, height - 2);
             visual.Container.Width = width;
             visual.Container.RowDefinitions[0].Height = new GridLength(height);
             SetLeft(visual.Container, originX + visual.Tile.X * unit + 2);
@@ -142,6 +201,13 @@ public sealed class ProfileTopologyPreviewSurface : Canvas
 
     private Brush ResourceBrush(string key) => ThemePalette.Brush(this, key);
 
-    private sealed record TileVisual(NormalizedDisplayTile Tile, Grid Container, Border Screen,
-        TextBlock Caption, bool HasWallpaper);
+    private sealed class TileVisual(NormalizedDisplayTile tile, Grid container, Border screen,
+        Image image, TextBlock caption)
+    {
+        public NormalizedDisplayTile Tile { get; set; } = tile;
+        public Grid Container { get; } = container;
+        public Border Screen { get; } = screen;
+        public Image Image { get; } = image;
+        public TextBlock Caption { get; } = caption;
+    }
 }

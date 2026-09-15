@@ -171,7 +171,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             page.Opacity = eased;
             transform.Y = MotionPresentation.PageOffset * (1 - eased);
             if (progress >= 1) return;
-            await Task.Delay(16, _lifetime.Token);
+            await UiMotion.NextFrameAsync();
         }
     }
 
@@ -191,7 +191,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                 MotionPresentation.StateDuration.TotalMilliseconds);
             RunningStatusText.Opacity = MotionPresentation.EaseOut(progress);
             if (progress >= 1) return;
-            await Task.Delay(16, _lifetime.Token);
+            await UiMotion.NextFrameAsync();
         }
     }
 
@@ -303,6 +303,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             "DisplayCoreCheckIconSource" => "M6.4,13.2 1.8,8.6 3.35,7.05 6.4,10.1 12.65,3.85 14.2,5.4 Z",
             "DisplayCoreEditIconSource" => "M3,17.25 3,21 6.75,21 17.81,9.94 14.06,6.19 Z M20.71,7.04 C21.1,6.65 21.1,6 20.71,5.63 L18.37,3.29 C18,2.9 17.35,2.9 16.96,3.29 L15.12,5.13 18.87,8.88 Z",
             "DisplayCoreDeleteIconSource" => "M5,1.5 11,1.5 11,3 14,3 14,4.5 2,4.5 2,3 5,3 Z M3.5,5.5 12.5,5.5 11.75,14.5 4.25,14.5 Z M6,7 6.5,13 7.5,13 7.5,7 Z M8.5,7 8.5,13 9.5,13 10,7 Z",
+            "DisplayCoreCloseIconSource" => "M3.15,2.1 8,6.95 12.85,2.1 13.9,3.15 9.05,8 13.9,12.85 12.85,13.9 8,9.05 3.15,13.9 2.1,12.85 6.95,8 2.1,3.15 Z",
             "DisplayCoreUnavailableIconSource" => "M2,2 14,14 12.95,15.05 10.9,13 1,13 1,3.1 0.95,3.05 Z M3.25,4.25 2.5,4.25 2.5,11.5 9.4,11.5 Z M4.1,2 15,2 15,12.9 13.5,11.4 13.5,3.5 5.6,3.5 Z",
             _ => throw new ArgumentOutOfRangeException(nameof(resourceKey), resourceKey, "Unknown app icon.")
         };
@@ -353,6 +354,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         if (_renderedWallpaperIdentity == display.Identity
             && string.Equals(_renderedWallpaperPath, path, StringComparison.OrdinalIgnoreCase)
             && _renderedWallpaperAvailable == available) return;
+        var sameDisplay = _renderedWallpaperIdentity == display.Identity;
         _renderedWallpaperIdentity = display.Identity;
         _renderedWallpaperPath = path;
         _renderedWallpaperAvailable = available;
@@ -360,7 +362,9 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         DisplayWallpaperSize.Text = "";
         if (!available || path is null)
         {
-            DisplayWallpaperImage.Source = null;
+            // A temporarily absent native observation must not blank the last preview for
+            // this display. Confirmed missing files and different selections still clear it.
+            if (!sameDisplay || path is not null) DisplayWallpaperImage.Source = null;
             return;
         }
         try
@@ -368,7 +372,9 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             var metadata = await images!.InspectAsync(path, _lifetime.Token);
             if (_closed || _topology.SelectedDisplay?.Identity != display.Identity || _topology.SelectedDisplay?.CurrentWallpaperPath != path) return;
             DisplayWallpaperSize.Text = metadata.Width + " × " + metadata.Height;
-            DisplayWallpaperImage.Source = WallpaperImageSourceCache.Get(path, 180);
+            var source = WallpaperImageSourceCache.Get(path, 180);
+            if (!ReferenceEquals(DisplayWallpaperImage.Source, source))
+                DisplayWallpaperImage.Source = source;
         }
         catch (Exception) { /* Read-only preview failure does not change wallpaper state. */ }
     }
@@ -738,7 +744,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                         timer.Elapsed.TotalMilliseconds / TransientBannerPresentation.FadeOutDuration.TotalMilliseconds);
                     MessageBar.Opacity = 1 - progress;
                     if (progress >= 1) break;
-                    await Task.Delay(16, _lifetime.Token);
+                    await UiMotion.NextFrameAsync();
                 }
             }
             if (!_closed && version == _bannerVersion) MessageBar.IsOpen = false;
@@ -781,7 +787,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             ToastHost.Opacity = fromOpacity + (toOpacity - fromOpacity) * eased;
             ToastTransform.Y = fromY + (toY - fromY) * eased;
             if (progress >= 1) return true;
-            await Task.Delay(16, _lifetime.Token);
+            await UiMotion.NextFrameAsync();
         }
         return false;
     }

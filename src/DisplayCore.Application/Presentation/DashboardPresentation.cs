@@ -75,14 +75,18 @@ public static class TransientBannerPresentation
 
 public static class MotionPresentation
 {
-    public static readonly TimeSpan EnterDuration = TimeSpan.FromMilliseconds(220);
-    public static readonly TimeSpan ExitDuration = TimeSpan.FromMilliseconds(180);
-    public static readonly TimeSpan PageDuration = TimeSpan.FromMilliseconds(180);
-    public static readonly TimeSpan StateDuration = TimeSpan.FromMilliseconds(160);
+    public static readonly TimeSpan EnterDuration = TimeSpan.FromMilliseconds(260);
+    public static readonly TimeSpan ExitDuration = TimeSpan.FromMilliseconds(220);
+    public static readonly TimeSpan PageDuration = TimeSpan.FromMilliseconds(220);
+    public static readonly TimeSpan StateDuration = TimeSpan.FromMilliseconds(180);
     public static readonly TimeSpan ThemeDuration = TimeSpan.FromMilliseconds(200);
-    public const double PageOffset = 8;
+    public const double PageOffset = 6;
 
-    public static double EaseOut(double progress) => 1 - Math.Pow(1 - Math.Clamp(progress, 0, 1), 3);
+    public static double EaseOut(double progress)
+    {
+        var value = Math.Clamp(progress, 0, 1);
+        return 1 - Math.Pow(1 - value, 4);
+    }
     public static double EaseInOut(double progress)
     {
         var value = Math.Clamp(progress, 0, 1);
@@ -113,6 +117,8 @@ public static class DrawerPresentation
 {
     public const double OverlayBreakpoint = 1040;
     public static bool UsesOverlay(double availableWidth) => availableWidth < OverlayBreakpoint;
+    public static double OverlayWidth(double availableWidth) =>
+        Math.Min(480, Math.Max(400, availableWidth * .46));
 }
 
 public static class ContextPanelPresentation
@@ -200,16 +206,21 @@ public static class ProfilePreviewPresentation
     public const double DashboardMinimumWidth = 148;
     public const double DashboardMaximumWidth = 180;
     public const double DashboardHeight = 94;
-    public const double ProfilesMinimumWidth = 200;
-    public const double ProfilesMaximumWidth = 380;
-    public const double ProfilesHeight = 150;
-    public const double ProfilesRowMaximumWidth = 1080;
+    public const double ProfilesMinimumWidth = 190;
+    public const double ProfilesMaximumWidth = 270;
+    public const double ProfilesHeight = 112;
+    public const double ProfilesRowViewportInset = 12;
+    public const double ProfilesRowInitialWidth = 1160;
 
     public static double DashboardWidth(double availableWidth) =>
         ResponsiveWidth(availableWidth, .48, DashboardMinimumWidth, DashboardMaximumWidth);
 
     public static double ProfilesWidth(double availableWidth) =>
-        ResponsiveWidth(availableWidth, .36, ProfilesMinimumWidth, ProfilesMaximumWidth);
+        ResponsiveWidth(availableWidth, .27, ProfilesMinimumWidth, ProfilesMaximumWidth);
+
+    public static double ProfilesRowWidth(double availableWidth) => availableWidth <= 0
+        ? ProfilesRowInitialWidth
+        : Math.Max(1, availableWidth - ProfilesRowViewportInset);
 
     public static int DecodePixelWidth(int requestedWidth) => requestedWidth switch
     {

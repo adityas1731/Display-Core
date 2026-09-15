@@ -182,7 +182,7 @@
    </ScrollViewer>
    <Grid x:Name="ProfilesPage" Grid.Row="2" Visibility="Collapsed" RowSpacing="14">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <Grid><TextBlock Text="Profiles" Style="{StaticResource DisplayCorePageTitleTextStyle}"/><Button x:Name="NewProfileButton" Click="NewProfileClicked" HorizontalAlignment="Right" Style="{StaticResource AccentButtonStyle}"><StackPanel Orientation="Horizontal" Spacing="6"><Viewbox Width="13" Height="13"><PathIcon Width="16" Height="16" Data="M7.25,1.5 8.75,1.5 8.75,7.25 14.5,7.25 14.5,8.75 8.75,8.75 8.75,14.5 7.25,14.5 7.25,8.75 1.5,8.75 1.5,7.25 7.25,7.25 Z"/></Viewbox><TextBlock Text="New Profile"/></StackPanel></Button></Grid>
+    <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Spacing="3"><TextBlock Text="Profiles" Style="{StaticResource DisplayCorePageTitleTextStyle}"/><TextBlock Text="Save and switch complete display arrangements." Style="{StaticResource DisplayCoreBodyTextStyle}"/></StackPanel><Button x:Name="NewProfileButton" Grid.Column="1" Click="NewProfileClicked" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource AccentButtonStyle}"><StackPanel Orientation="Horizontal" Spacing="6"><Viewbox Width="13" Height="13"><PathIcon Width="16" Height="16" Data="M7.25,1.5 8.75,1.5 8.75,7.25 14.5,7.25 14.5,8.75 8.75,8.75 8.75,14.5 7.25,14.5 7.25,8.75 1.5,8.75 1.5,7.25 7.25,7.25 Z"/></Viewbox><TextBlock Text="New Profile"/></StackPanel></Button></Grid>
     <InfoBar x:Name="ProfileWarningBar" Grid.Row="1" IsOpen="False" Severity="Warning"/>
     <Grid x:Name="ProfileBody" Grid.Row="2" SizeChanged="DrawerSizeChanged">
      <Grid.ColumnDefinitions><ColumnDefinition x:Name="ProfileListColumn" Width="*"/><ColumnDefinition x:Name="ProfileDrawerColumn" Width="0"/></Grid.ColumnDefinitions>
@@ -191,20 +191,19 @@
       <ScrollViewer x:Name="ProfileDrawerScroll" Style="{StaticResource DisplayCoreScrollViewerStyle}"><StackPanel Spacing="18">
        <Grid ColumnSpacing="12">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <StackPanel Spacing="3"><TextBlock Text="New Profile" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/><TextBlock Text="Save the displays and wallpaper arrangement you use together." TextWrapping="Wrap" Style="{StaticResource DisplayCoreMetadataTextStyle}"/></StackPanel>
+        <StackPanel Spacing="3"><TextBlock Text="Create profile" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/><TextBlock Text="Save this display and wallpaper arrangement." TextWrapping="Wrap" Style="{StaticResource DisplayCoreMetadataTextStyle}"/></StackPanel>
         <Button Grid.Column="1" Width="36" Height="36" Padding="8" Click="CancelProfileClicked" HorizontalAlignment="Right" AutomationProperties.Name="Close profile editor"><Viewbox Width="12" Height="12"><PathIcon Width="16" Height="16" Data="M3.15,2.1 8,6.95 12.85,2.1 13.9,3.15 9.05,8 13.9,12.85 12.85,13.9 8,9.05 3.15,13.9 2.1,12.85 6.95,8 2.1,3.15 Z"/></Viewbox></Button>
        </Grid>
        <Border Style="{StaticResource DisplayCoreProfileEditorSectionStyle}">
         <StackPanel Spacing="12"><StackPanel Spacing="3"><TextBlock Text="Displays" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBlock Text="Choose the displays included in this profile." Style="{StaticResource DisplayCoreMetadataTextStyle}"/></StackPanel><StackPanel x:Name="ProfileDisplayChoices" Spacing="10"/></StackPanel>
        </Border>
        <Border Style="{StaticResource DisplayCoreProfileEditorSectionStyle}">
-        <StackPanel Spacing="8"><TextBlock Text="Profile details" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBox x:Name="ProfileName" Header="Name" MaxLength="100"/></StackPanel>
+        <StackPanel Spacing="8"><TextBlock Text="Profile name" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBox x:Name="ProfileName" PlaceholderText="e.g. Desk setup" MaxLength="100"/></StackPanel>
        </Border>
-       <Border Style="{StaticResource DisplayCoreProfileEditorSectionStyle}">
-        <Expander x:Name="NewProfileHotkeyExpander" IsExpanded="False" Style="{StaticResource DisplayCoreProfileHotkeyExpanderStyle}">
-         <Expander.Header><StackPanel Spacing="2"><TextBlock Text="Hotkey" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBlock Text="Optional keyboard shortcut" Style="{StaticResource DisplayCoreMetadataTextStyle}"/></StackPanel></Expander.Header>
-         <StackPanel x:Name="NewProfileHotkeyContent" Spacing="8" Padding="0,10,0,2">
-          <TextBlock Text="Apply hotkey" Style="{StaticResource DisplayCoreMetadataLabelStyle}"/>
+       <Border Style="{StaticResource DisplayCoreProfileHotkeySectionStyle}">
+        <controls:ProfileHotkeyDisclosure x:Name="NewProfileHotkeyExpander" IsExpanded="False">
+         <controls:ProfileHotkeyDisclosure.Header><StackPanel Spacing="2"><TextBlock Text="Hotkeys" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBlock Text="Optional · apply this profile from anywhere" Style="{StaticResource DisplayCoreMetadataTextStyle}"/></StackPanel></controls:ProfileHotkeyDisclosure.Header>
+         <controls:ProfileHotkeyDisclosure.DisclosureContent><StackPanel x:Name="NewProfileHotkeyContent" Spacing="10" Padding="2,8,2,2">
           <Button x:Name="NewProfileHotkeyCapture" Content="Press a shortcut"
                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                   Style="{StaticResource DisplayCoreHotkeyCaptureButtonStyle}"
@@ -214,10 +213,10 @@
           <Button x:Name="ClearNewProfileHotkeyButton" Content="Remove"
                   Click="ClearNewProfileHotkeyClicked" HorizontalAlignment="Left" Visibility="Collapsed"
                   Style="{StaticResource DisplayCoreDangerButtonStyle}"/>
-          <TextBlock Text="Press a modifier and key together. You can change this later." TextWrapping="Wrap" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+          <TextBlock Text="Use a modifier and key together. You can change this later." TextWrapping="Wrap" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
           <TextBlock x:Name="NewProfileHotkeyError" TextWrapping="Wrap" Foreground="{ThemeResource DisplayCoreDangerBrush}"/>
-         </StackPanel>
-        </Expander>
+         </StackPanel></controls:ProfileHotkeyDisclosure.DisclosureContent>
+        </controls:ProfileHotkeyDisclosure>
        </Border>
        <TextBlock x:Name="ProfileEditorError" TextWrapping="Wrap" Foreground="{ThemeResource DisplayCoreDangerBrush}"/>
        <Border BorderBrush="{ThemeResource DisplayCoreBorderBrush}" BorderThickness="0,1,0,0" Padding="0,16,0,0">

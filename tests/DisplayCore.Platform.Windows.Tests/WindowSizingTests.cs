@@ -38,8 +38,21 @@ public sealed class WindowSizingTests
     [DataRow(1039d, true)]
     [DataRow(1040d, false)]
     [DataRow(1100d, false)]
+    [DataRow(1440d, false)]
+    [DataRow(1920d, false)]
+    [DataRow(2560d, false)]
     public void Drawer_uses_overlay_only_below_its_usable_split_breakpoint(double width, bool expected)
     {
         Assert.AreEqual(expected, DrawerPresentation.UsesOverlay(width));
+    }
+
+    [DataTestMethod]
+    [DataRow(700d, 400d)]
+    [DataRow(900d, 414d)]
+    [DataRow(1039d, 477.94d)]
+    [DataRow(1400d, 480d)]
+    public void Drawer_overlay_width_is_readable_and_bounded(double width, double expected)
+    {
+        Assert.AreEqual(expected, DrawerPresentation.OverlayWidth(width), .001);
     }
 }

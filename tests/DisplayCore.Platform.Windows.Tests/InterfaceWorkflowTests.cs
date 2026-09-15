@@ -167,12 +167,12 @@ public sealed class InterfaceWorkflowTests
     [TestMethod]
     public void Shared_motion_policy_is_restrained_and_monotonic()
     {
-        Assert.AreEqual(TimeSpan.FromMilliseconds(220), MotionPresentation.EnterDuration);
-        Assert.AreEqual(TimeSpan.FromMilliseconds(180), MotionPresentation.ExitDuration);
-        Assert.AreEqual(TimeSpan.FromMilliseconds(180), MotionPresentation.PageDuration);
-        Assert.AreEqual(TimeSpan.FromMilliseconds(160), MotionPresentation.StateDuration);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(260), MotionPresentation.EnterDuration);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(220), MotionPresentation.ExitDuration);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(220), MotionPresentation.PageDuration);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(180), MotionPresentation.StateDuration);
         Assert.AreEqual(TimeSpan.FromMilliseconds(200), MotionPresentation.ThemeDuration);
-        Assert.AreEqual(8, MotionPresentation.PageOffset);
+        Assert.AreEqual(6, MotionPresentation.PageOffset);
         Assert.AreEqual(0, MotionPresentation.EaseOut(0), .001);
         Assert.AreEqual(1, MotionPresentation.EaseOut(1), .001);
         Assert.IsTrue(MotionPresentation.EaseOut(.5) > .5);
@@ -205,17 +205,24 @@ public sealed class InterfaceWorkflowTests
         Assert.AreEqual(expected, ProfilePreviewPresentation.DashboardWidth(available), .001);
 
     [DataTestMethod]
-    [DataRow(0d, 380d)]
-    [DataRow(500d, 200d)]
-    [DataRow(700d, 252d)]
-    [DataRow(875d, 315d)]
-    [DataRow(1200d, 380d)]
+    [DataRow(0d, 270d)]
+    [DataRow(500d, 190d)]
+    [DataRow(700d, 190d)]
+    [DataRow(875d, 236.25d)]
+    [DataRow(1200d, 270d)]
     public void Profiles_page_preview_width_scales_proportionally_within_bounds(double available, double expected) =>
         Assert.AreEqual(expected, ProfilePreviewPresentation.ProfilesWidth(available), .001);
 
-    [TestMethod]
-    public void Profile_rows_keep_actions_within_a_bounded_readable_content_width() =>
-        Assert.AreEqual(1080, ProfilePreviewPresentation.ProfilesRowMaximumWidth);
+    [DataTestMethod]
+    [DataRow(0d, 1160d)]
+    [DataRow(800d, 788d)]
+    [DataRow(1100d, 1088d)]
+    [DataRow(1172d, 1160d)]
+    [DataRow(1600d, 1588d)]
+    [DataRow(2560d, 2548d)]
+    public void Profile_rows_follow_the_available_viewport_width(
+        double available, double expected) =>
+        Assert.AreEqual(expected, ProfilePreviewPresentation.ProfilesRowWidth(available), .001);
 
     [DataTestMethod]
     [DataRow(180, 256)]
