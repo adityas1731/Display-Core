@@ -54,29 +54,51 @@ public sealed class InterfaceWorkflowTests
         Assert.ThrowsException<DisplayAliasException>(() => DisplayAliases.Validate(name));
 
     [TestMethod]
-    public void Dashboard_count_and_manual_relative_time_are_session_scoped()
+    public void Dashboard_count_and_presentation_relative_time_are_session_scoped()
     {
         var clock = new Clock();
-        var state = new ManualRefreshPresentation(clock);
+        var state = new DashboardRecencyPresentation(clock);
         Assert.AreEqual("", state.Text);
         Assert.AreEqual("1 Active Display", DashboardPresentation.ActiveCount(1));
         Assert.AreEqual("3 Active Displays", DashboardPresentation.ActiveCount(3));
-        state.Completed(); Assert.AreEqual("Updated just now", state.Text);
-        clock.Minutes = 1; Assert.AreEqual("Updated 1 min ago", state.Text);
-        clock.Minutes = 2; Assert.AreEqual("Updated 2 mins ago", state.Text);
+        state.PresentationUpdated(); Assert.AreEqual("Updated just now", state.Text);
+        clock.Seconds = 10; Assert.AreEqual("Updated 10s ago", state.Text);
+        clock.Seconds = 59; Assert.AreEqual("Updated 50s ago", state.Text);
+        clock.Seconds = 60; Assert.AreEqual("Updated 1 min ago", state.Text);
+        clock.Seconds = 120; Assert.AreEqual("Updated 2 mins ago", state.Text);
+        clock.Seconds = 59 * 60; Assert.AreEqual("Updated 59 mins ago", state.Text);
+        clock.Seconds = 60 * 60; Assert.AreEqual("Updated 1 hour ago", state.Text);
+        clock.Seconds = 119 * 60; Assert.AreEqual("Updated 1 hour ago", state.Text);
+        clock.Seconds = 120 * 60; Assert.AreEqual("Updated 2 hours ago", state.Text);
     }
 
     [TestMethod]
-    public void Background_refresh_does_not_change_manual_refresh_timestamp()
+    public void Automatic_presentation_update_resets_visible_recency_without_changing_manual_timestamp()
     {
         var clock = new Clock();
-        var state = new ManualRefreshPresentation(clock);
-        state.Completed();
-        clock.Minutes = 4;
+        var state = new DashboardRecencyPresentation(clock);
+        state.ManualRefreshCompleted();
+        var manual = state.LastManualRefreshAt;
+        clock.Seconds = 240;
 
-        state.Completed(manual: false);
+        state.PresentationUpdated();
 
-        Assert.AreEqual("Updated 4 mins ago", state.Text);
+        Assert.AreEqual(manual, state.LastManualRefreshAt);
+        Assert.AreEqual(DateTimeOffset.UnixEpoch.AddSeconds(240), state.LastPresentationUpdateAt);
+        Assert.AreEqual("Updated just now", state.Text);
+    }
+
+    [TestMethod]
+    public void Successful_manual_refresh_updates_both_recency_timestamps()
+    {
+        var clock = new Clock { Seconds = 35 };
+        var state = new DashboardRecencyPresentation(clock);
+
+        state.ManualRefreshCompleted();
+
+        Assert.AreEqual(DateTimeOffset.UnixEpoch.AddSeconds(35), state.LastManualRefreshAt);
+        Assert.AreEqual(state.LastManualRefreshAt, state.LastPresentationUpdateAt);
+        Assert.AreEqual("Updated just now", state.Text);
     }
 
     [TestMethod]
@@ -453,7 +475,7 @@ public sealed class InterfaceWorkflowTests
         await Assert.ThrowsExceptionAsync<DisplayProfileException>(() => service.RenameAsync(main.Id, "portrait"));
         await Assert.ThrowsExceptionAsync<DisplayProfileException>(() => service.RenameAsync(main.Id, " "));
     }
-    private sealed class Clock : TimeProvider { public int Minutes; public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddMinutes(Minutes); }
+    private sealed class Clock : TimeProvider { public int Seconds; public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddSeconds(Seconds); }
     private sealed class Displays(DisplayEntry[] entries) : IDisplayProvider
     { public Task<DisplaySnapshot> GetDisplaysAsync(CancellationToken cancellationToken = default) => Task.FromResult(new DisplaySnapshot(DateTimeOffset.UtcNow, entries, [])); }
     private sealed class ProfileStore : IDisplayProfileStore, IDisplayProfileStoreSession

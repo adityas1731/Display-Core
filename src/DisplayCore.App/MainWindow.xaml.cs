@@ -27,9 +27,9 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
 {
     private readonly DisplayTopologyViewModel _topology = new();
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly ManualRefreshPresentation _manualRefresh = new();
+    private readonly DashboardRecencyPresentation _dashboardRecency = new();
     private readonly RefreshInteractionState _refreshState = new();
-    private readonly DispatcherTimer _relativeTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    private readonly DispatcherTimer _relativeTimer = new() { Interval = TimeSpan.FromSeconds(10) };
     private readonly SemaphoreSlim _themeGate = new(1, 1);
     private readonly WindowsWindowSizeGuard _windowSizeGuard;
     private DisplayDiscoveryService? _discovery;
@@ -81,7 +81,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         Closed += OnClosed;
         PrimaryNavigation.ActualThemeChanged += OnActualThemeChanged;
         PrimaryNavigation.DisplayModeChanged += (_, _) => UpdatePaneFooter();
-        _relativeTimer.Tick += (_, _) => UpdatedText.Text = _manualRefresh.Text;
+        _relativeTimer.Tick += (_, _) => UpdatedText.Text = _dashboardRecency.Text;
         ApplicationVersion.Text = "Version " + (typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "Unavailable");
         Navigate("Dashboard");
     }
@@ -93,7 +93,13 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     public void ConfigureBackground(IBackgroundSettings settings) { _backgroundSettings = settings; SyncStartup(); }
     public void ConfigureInterface(DisplayAliases aliases, HotkeyService hotkeys, IWallpaperImageCatalog images, bool loggingAvailable)
     { _aliases = aliases; _hotkeys = hotkeys; _wallpaperImages = images; LoggingStatus.Text = loggingAvailable ? "Local diagnostic logging is active." : "File logging is unavailable.";
-        if (_lastSnapshot is not null) { _topology.Update(_lastSnapshot, _aliases); RenderDisplays(); _ = ReloadProfilesAsync(); }
+        if (_lastSnapshot is not null)
+        {
+            _topology.Update(_lastSnapshot, _aliases);
+            RenderDisplays();
+            RecordDashboardPresentationUpdate();
+            _ = ReloadProfilesAsync();
+        }
         RefreshProfileHotkeyHosts(); }
     public void ConfigureWallpapers(WallpaperLibraryService library, WallpaperApplyService apply)
     { _wallpaperLibrary = library; _wallpaperApply = apply; _ = LoadWallpaperLibraryAsync(); }
@@ -141,7 +147,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             ScheduleWallpaperGalleryLayout();
         }
         if (page == "Settings") SyncStartup();
-        if (page == "Dashboard") UpdatedText.Text = _manualRefresh.Text;
+        if (page == "Dashboard") UpdatedText.Text = _dashboardRecency.Text;
     }
 
     private async Task AnimatePageEnterAsync(FrameworkElement page, int version)
@@ -206,8 +212,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private async void RefreshClicked(object sender, RoutedEventArgs args)
     {
         if (_refreshState.IsRefreshing) return;
-        if (await RefreshAsync(manual: true))
-        { _manualRefresh.Completed(); UpdatedText.Text = _manualRefresh.Text; _relativeTimer.Start(); }
+        await RefreshAsync(manual: true);
     }
     private async Task<bool> RefreshAsync(bool manual = false)
     {
@@ -225,12 +230,16 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                 if (_closed) return false;
                 _lastSnapshot = snapshot;
                 RenderPageWarnings(snapshot);
-                if (_topology.Update(snapshot, _aliases) || !_hasPresentedSnapshot)
+                var presentationChanged = _topology.Update(snapshot, _aliases) || !_hasPresentedSnapshot;
+                if (presentationChanged)
                 {
                     _hasPresentedSnapshot = true;
                     RenderDisplays();
-                    await ReloadProfilesAsync();
                 }
+                // Startup, native notifications and manual refresh all publish recency here,
+                // including equivalent snapshots. Profile loading must not delay this label.
+                RecordDashboardPresentationUpdate(manual);
+                if (presentationChanged) await ReloadProfilesAsync();
             } while (_pendingRefresh && !_closed);
             return true;
         }
@@ -278,6 +287,13 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         StatusText.Text = DashboardPresentation.ActiveCount(_topology.Displays.Count);
         TopologySurface.Show(_topology); DisplaysTopology.Show(_topology);
         RenderSelectedDisplay(); RenderKnownDisplays(); RenderWallpapers();
+    }
+    private void RecordDashboardPresentationUpdate(bool manual = false)
+    {
+        if (manual) _dashboardRecency.ManualRefreshCompleted();
+        else _dashboardRecency.PresentationUpdated();
+        UpdatedText.Text = _dashboardRecency.Text;
+        _relativeTimer.Start();
     }
     private Brush ResourceBrush(string key) => Controls.ThemePalette.Brush(PrimaryNavigation, key);
     private static FrameworkElement AppIcon(string resourceKey, double size)

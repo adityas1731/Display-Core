@@ -2,21 +2,40 @@ using DisplayCore.Core.Displays;
 
 namespace DisplayCore.Application.Presentation;
 
-public sealed class ManualRefreshPresentation(TimeProvider? timeProvider = null)
+public sealed class DashboardRecencyPresentation(TimeProvider? timeProvider = null)
 {
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
-    private DateTimeOffset? _updated;
-    public void Completed(bool manual = true)
+    public DateTimeOffset? LastManualRefreshAt { get; private set; }
+    public DateTimeOffset? LastPresentationUpdateAt { get; private set; }
+
+    public void ManualRefreshCompleted()
     {
-        if (manual) _updated = _time.GetUtcNow();
+        var now = _time.GetUtcNow();
+        LastManualRefreshAt = now;
+        LastPresentationUpdateAt = now;
     }
-    public string Text => _updated is not { } updated ? string.Empty
-        : Math.Max(0, (int)(_time.GetUtcNow() - updated).TotalMinutes) switch
+
+    public void PresentationUpdated() => LastPresentationUpdateAt = _time.GetUtcNow();
+
+    public string Text => LastPresentationUpdateAt is not { } updated ? string.Empty
+        : FormatElapsed(_time.GetUtcNow() - updated);
+
+    private static string FormatElapsed(TimeSpan elapsed)
+    {
+        var seconds = Math.Max(0, (int)elapsed.TotalSeconds);
+        if (seconds < 10) return "Updated just now";
+        if (seconds < 60) return $"Updated {(seconds / 10) * 10}s ago";
+        var minutes = seconds / 60;
+        if (minutes < 60) return minutes == 1
+            ? "Updated 1 min ago"
+            : $"Updated {minutes} mins ago";
+
+        return (minutes / 60) switch
         {
-            0 => "Updated just now",
-            1 => "Updated 1 min ago",
-            var minutes => $"Updated {minutes} mins ago"
+            1 => "Updated 1 hour ago",
+            var hours => $"Updated {hours} hours ago"
         };
+    }
 }
 
 public static class RefreshPresentation

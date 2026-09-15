@@ -247,6 +247,30 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="8" />
     </Style>
+    <Style x:Key="DisplayCoreProfileRowStyle" TargetType="Border"
+           BasedOn="{StaticResource DisplayCoreSurfaceStyle}">
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Padding" Value="16,12" />
+    </Style>
+    <Style x:Key="DisplayCoreProfileActionSurfaceStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Padding" Value="6,5" />
+    </Style>
+    <Style x:Key="DisplayCoreProfileStateBadgeStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreBadgeBrush}" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="7,2" />
+    </Style>
+    <Style x:Key="DisplayCoreProfileEditorSectionStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Padding" Value="14" />
+    </Style>
     <Style x:Key="DisplayCoreScrollViewerStyle" TargetType="ScrollViewer">
         <Setter Property="HorizontalScrollMode" Value="Disabled" />
         <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
@@ -421,15 +445,19 @@
     <Style x:Key="DisplayCoreIconActionButtonStyle" TargetType="Button">
         <Setter Property="MinWidth" Value="36" />
         <Setter Property="MinHeight" Value="36" />
-        <Setter Property="Padding" Value="0" />
+        <Setter Property="Padding" Value="8" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
         <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseLayoutRounding" Value="True" />
         <Setter Property="UseSystemFocusVisuals" Value="True" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Root" Background="Transparent" CornerRadius="18">
+                    <Border x:Name="Root" Background="Transparent" CornerRadius="18"
+                            Padding="{TemplateBinding Padding}">
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal" />
@@ -439,11 +467,25 @@
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
                         <ContentPresenter Content="{TemplateBinding Content}"
-                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                          Foreground="{TemplateBinding Foreground}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
                     </Border>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+    <Style x:Key="DisplayCoreProfileApplyButtonStyle" TargetType="Button"
+           BasedOn="{StaticResource AccentButtonStyle}">
+        <Setter Property="MinWidth" Value="74" />
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="Padding" Value="16,7" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseLayoutRounding" Value="True" />
     </Style>
     <Style x:Key="DisplayCoreDangerIconActionButtonStyle" TargetType="Button"
            BasedOn="{StaticResource DisplayCoreIconActionButtonStyle}">

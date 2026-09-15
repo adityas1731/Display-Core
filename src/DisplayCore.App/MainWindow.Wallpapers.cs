@@ -324,10 +324,7 @@ public sealed partial class MainWindow
             .ToArray();
         if (visibleIds.Length == 0) return;
 
-        if (visibleIds.All(_wallpaperInteraction.Removal.Selected.Contains))
-            _wallpaperInteraction.Removal.Deselect(visibleIds);
-        else
-            _wallpaperInteraction.Removal.Select(visibleIds);
+        _wallpaperInteraction.Removal.Select(visibleIds);
 
         UpdateWallpaperRemovalPresentation();
     }
@@ -375,7 +372,8 @@ public sealed partial class MainWindow
         var allVisibleSelected = hasVisibleWallpapers
             && visibleIds.All(_wallpaperInteraction.Removal.Selected.Contains);
         WallpaperRemovalToolbar.Visibility = hasVisibleWallpapers ? Visibility.Visible : Visibility.Collapsed;
-        SelectAllWallpapersButton.Content = allVisibleSelected ? "Clear visible" : "Select all";
+        SelectAllWallpapersButton.Content = "Select all";
+        SelectAllWallpapersButton.IsEnabled = !allVisibleSelected;
         DeleteSelectedWallpapersButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         WallpaperSelectionCount.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         CancelWallpaperSelectionButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;

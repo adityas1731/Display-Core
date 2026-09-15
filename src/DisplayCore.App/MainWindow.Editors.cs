@@ -94,7 +94,13 @@ public sealed partial class MainWindow
         {
             await _aliases.SetAsync(id, name, _lifetime.Token);
             AliasEditor.Visibility = Visibility.Collapsed; _editingAlias = null;
-            if (_lastSnapshot is not null) { _topology.Update(_lastSnapshot, _aliases); RenderDisplays(); await ReloadProfilesAsync(); }
+            if (_lastSnapshot is not null)
+            {
+                _topology.Update(_lastSnapshot, _aliases);
+                RenderDisplays();
+                RecordDashboardPresentationUpdate();
+                await ReloadProfilesAsync();
+            }
         }
         catch (Exception) { if (!_closed) ShowMessage("Display name wasn't saved", "Try another name.", InfoBarSeverity.Error); }
     }
@@ -113,16 +119,21 @@ public sealed partial class MainWindow
             profileName.TextTrimming = TextTrimming.CharacterEllipsis;
             summary.Children.Add(profileName);
             summary.Children.Add(Text(item.Preview.EnabledCount + (item.Preview.EnabledCount == 1 ? " display" : " displays"), "DisplayCoreMetadataTextStyle"));
-            if (item.MatchesCurrent) summary.Children.Add(Text("Current", "DisplayCoreMetadataTextStyle"));
-            if (item.IsLastApplied && item.MatchesCurrent) summary.Children.Add(Text("Verified", "DisplayCoreMetadataTextStyle"));
-            var row = new Grid { ColumnSpacing = 10, RowSpacing = 8,
+            var stateBadges = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Margin = new Thickness(0, 3, 0, 0)
+            };
+            if (item.MatchesCurrent) stateBadges.Children.Add(ProfileStateBadge("Current"));
+            if (item.IsLastApplied && item.MatchesCurrent) stateBadges.Children.Add(ProfileStateBadge("Verified"));
+            if (stateBadges.Children.Count > 0) summary.Children.Add(stateBadges);
+            var row = new Grid { ColumnSpacing = 14,
                 MinHeight = ProfilePreviewPresentation.ProfilesHeight };
-            row.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
-            row.RowDefinitions.Add(new() { Height = GridLength.Auto });
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(34) });
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(34) });
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             var preview = new ProfileTopologyPreviewSurface
             {
                 Width = ProfilePreviewPresentation.ProfilesWidth(ProfileListHost.ActualWidth),
@@ -132,17 +143,9 @@ public sealed partial class MainWindow
             };
             _profilePreviews.Add(preview);
             preview.Show(item.Preview, _topology.Displays);
-            Grid.SetRowSpan(preview, 2);
             row.Children.Add(preview);
             summary.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(summary, 1); row.Children.Add(summary);
-            var actionBand = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Bottom
-            };
             var shortcut = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -151,29 +154,37 @@ public sealed partial class MainWindow
             };
             _profileHotkeyHosts[profile.Id] = shortcut;
             PopulateProfileHotkeyHost(shortcut, profile.Id);
-            actionBand.Children.Add(shortcut);
+            shortcut.HorizontalAlignment = HorizontalAlignment.Right;
+            Grid.SetColumn(shortcut, 2);
+            row.Children.Add(shortcut);
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                VerticalAlignment = VerticalAlignment.Center
+            };
             if (!item.MatchesCurrent)
             {
                 var apply = ProfileButton("Apply", profile.Id);
                 apply.Click += ApplyProfileClicked;
-                actionBand.Children.Add(apply);
+                actions.Children.Add(apply);
             }
-            Grid.SetColumn(actionBand, 1);
-            Grid.SetRow(actionBand, 1);
-            row.Children.Add(actionBand);
             var rename = IconButton("DisplayCoreEditIconSource", "Edit profile", profile.Id, RenameProfileClicked);
-            Grid.SetColumn(rename, 2);
-            Grid.SetRowSpan(rename, 2);
-            row.Children.Add(rename);
+            actions.Children.Add(rename);
             var delete = IconButton("DisplayCoreDeleteIconSource", "Delete profile", profile.Id, DeleteProfileClicked);
             delete.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreDangerIconActionButtonStyle"];
-            Grid.SetColumn(delete, 3);
-            Grid.SetRowSpan(delete, 2);
-            row.Children.Add(delete);
+            actions.Children.Add(delete);
+            var actionSurface = new Border
+            {
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreProfileActionSurfaceStyle"],
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = actions
+            };
+            Grid.SetColumn(actionSurface, 3);
+            row.Children.Add(actionSurface);
             var profileRow = new Border
             {
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSurfaceStyle"],
-                Padding = new Thickness(14, 10, 14, 10),
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreProfileRowStyle"],
                 MaxWidth = ProfilePreviewPresentation.ProfilesRowMaximumWidth,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Child = row
@@ -228,14 +239,19 @@ public sealed partial class MainWindow
         {
             Content = label, Tag = id,
             VerticalAlignment = VerticalAlignment.Center,
-            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSecondaryButtonStyle"]
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreProfileApplyButtonStyle"]
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
         return button;
     }
+    private static Border ProfileStateBadge(string label) => new()
+    {
+        Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreProfileStateBadgeStyle"],
+        Child = Text(label, "DisplayCoreMetadataTextStyle")
+    };
     private static Button IconButton(string iconResourceKey, string name, Guid id, RoutedEventHandler handler)
     {
-        var button = new Button { Width = 34, Height = 34, Padding = new Thickness(0), Tag = id,
+        var button = new Button { Width = 36, Height = 36, Tag = id,
             VerticalAlignment = VerticalAlignment.Center,
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreIconActionButtonStyle"],
             Content = AppIcon(iconResourceKey, 16) };
@@ -405,6 +421,20 @@ public sealed partial class MainWindow
             Text = profile.Name,
             MaxLength = 100
         };
+        var nameSection = new Border
+        {
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreProfileEditorSectionStyle"],
+            Child = new StackPanel
+            {
+                Spacing = 8,
+                Children =
+                {
+                    Text("Profile details", "DisplayCoreBodyStrongTextStyle"),
+                    Text("Give this saved arrangement a clear name.", "DisplayCoreMetadataTextStyle"),
+                    name
+                }
+            }
+        };
         var capture = new Button
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -436,15 +466,12 @@ public sealed partial class MainWindow
             Visibility = Visibility.Collapsed,
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSecondaryButtonStyle"]
         };
-        var heading = new Grid { ColumnSpacing = 8 };
-        heading.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        heading.Children.Add(Text("Apply hotkey", "DisplayCoreMetadataLabelStyle"));
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Left,
             Children = { change, remove } };
-        Grid.SetColumn(actions, 1);
-        heading.Children.Add(actions);
-        var hint = Text("Optional. Changes remain associated with this profile.", "DisplayCoreMetadataTextStyle");
+        var hint = Text("Press a modifier and key together. Changes stay with this profile.",
+            "DisplayCoreMetadataTextStyle");
+        hint.TextWrapping = TextWrapping.Wrap;
         var error = new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
@@ -452,28 +479,71 @@ public sealed partial class MainWindow
         };
         var issueTitle = Text(string.Empty, "DisplayCoreBodyStrongTextStyle");
         issueTitle.Visibility = Visibility.Collapsed;
-        var hotkeyContent = new StackPanel { Spacing = 8, Padding = new Thickness(0, 10, 0, 4),
-            Children = { heading, capture, replace, retry, hint, issueTitle, error } };
+        var hotkeyContent = new StackPanel { Spacing = 8, Padding = new Thickness(0, 10, 0, 2),
+            Children =
+            {
+                Text("Apply hotkey", "DisplayCoreMetadataLabelStyle"),
+                capture,
+                actions,
+                replace,
+                retry,
+                hint,
+                issueTitle,
+                error
+            } };
+        var hotkeyHeader = new StackPanel
+        {
+            Spacing = 2,
+            Children =
+            {
+                Text("Hotkey", "DisplayCoreBodyStrongTextStyle"),
+                Text("Optional keyboard shortcut", "DisplayCoreMetadataTextStyle")
+            }
+        };
         var hotkey = new Expander
         {
-            Header = "Hotkey",
+            Header = hotkeyHeader,
             IsExpanded = expandHotkey,
             Content = hotkeyContent,
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreProfileHotkeyExpanderStyle"]
         };
         ConfigureHotkeyDisclosure(hotkey, hotkeyContent);
         AutomationProperties.SetName(hotkey, "Profile hotkey editor");
-        var content = new StackPanel { Spacing = 10, Children = { name, hotkey } };
+        var hotkeySection = new Border
+        {
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreProfileEditorSectionStyle"],
+            Child = hotkey
+        };
+        var title = new StackPanel
+        {
+            Spacing = 3,
+            Children =
+            {
+                Text("Edit profile", "DisplayCoreSectionTitleTextStyle"),
+                Text("Update its name and optional shortcut.", "DisplayCoreMetadataTextStyle")
+            }
+        };
+        var content = new StackPanel
+        {
+            Width = 500,
+            Spacing = 14,
+            Children = { nameSection, hotkeySection }
+        };
         var dialog = new ContentDialog
         {
             XamlRoot = ShellContent.XamlRoot,
             RequestedTheme = PrimaryNavigation.ActualTheme,
-            Title = "Edit profile",
+            Title = title,
             Content = content,
             PrimaryButtonText = "Save",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
-            IsPrimaryButtonEnabled = true
+            IsPrimaryButtonEnabled = true,
+            CornerRadius = new CornerRadius(14),
+            BorderBrush = ResourceBrush("DisplayCoreBorderBrush"),
+            BorderThickness = new Thickness(1),
+            PrimaryButtonStyle = (Style)Microsoft.UI.Xaml.Application.Current.Resources["AccentButtonStyle"],
+            CloseButtonStyle = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSecondaryButtonStyle"]
         };
 
         void PresentAvailability(HotkeyAvailability next, ProfileHotkeyBinding candidate,
