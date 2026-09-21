@@ -203,6 +203,9 @@
                   LineHeight="24" MinHeight="25" Padding="0,0,0,2"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+       <TextBlock x:Name="DisplayLayoutChangedStatus" Text="Layout changed"
+                  Visibility="Collapsed" VerticalAlignment="Center" Margin="0,0,4,0"
+                  Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
        <Button x:Name="RenameDisplayButton" Content="Rename" Click="EditAliasClicked"
                IsEnabled="False" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/>
        <Button x:Name="ResetDisplayLayoutButton" Content="Reset" Click="ResetDisplayLayoutClicked"
@@ -212,40 +215,17 @@
       </StackPanel>
      </Grid>
      <InfoBar x:Name="DisplayLayoutNotice" IsOpen="False" IsClosable="True" Severity="Informational"/>
-     <Border Background="{ThemeResource DisplayCoreSurfaceSecondaryBrush}"
-             BorderBrush="{ThemeResource DisplayCoreBorderBrush}" BorderThickness="1"
-             CornerRadius="10" Padding="12,10">
-      <Grid ColumnSpacing="10">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-       <Border Width="28" Height="28" CornerRadius="14"
-               Background="{ThemeResource DisplayCoreAccentSoftBrush}" VerticalAlignment="Center">
-        <Viewbox Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
-         <PathIcon Width="24" Height="24" Foreground="{ThemeResource DisplayCoreAccentBrush}"
-                   Data="M10,2 14,2 14,5 17,5 17,9 14,9 14,12 10,12 10,9 7,9 7,5 10,5 Z M3,10 6,10 6,14 9,14 9,17 6,17 6,21 3,21 3,17 0,17 0,14 3,14 Z M18,10 21,10 21,14 24,14 24,17 21,17 21,21 18,21 18,17 15,17 15,14 18,14 Z"/>
-        </Viewbox>
-       </Border>
-       <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-        <TextBlock x:Name="DisplayLayoutHintTitle" Text="Preview your layout"
-                   Style="{StaticResource DisplayCoreBodyStrongTextStyle}" LineHeight="23" MinHeight="24"/>
-        <TextBlock x:Name="DisplayLayoutHint"
-                   Text="Drag a display to a new position. Choose Apply layout when it looks right."
-                   Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"
-                   LineHeight="21" MinHeight="22" Padding="0,0,0,2"/>
-       </StackPanel>
-      </Grid>
-     </Border>
      <controls:DisplayTopologySurface x:Name="DisplaysTopology" MinHeight="280" Margin="4,0"
                                       FitHeightToTopology="True" IsInteractive="True"
                                       SelectionChanged="TopologySelectionChanged"
                                       LayoutChanged="DisplayLayoutChanged"
                                       InvalidLayoutRejected="InvalidDisplayLayoutRejected"/>
      <Border Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="16">
-      <StackPanel Spacing="12">
-       <StackPanel.ChildrenTransitions>
-        <TransitionCollection><RepositionThemeTransition/></TransitionCollection>
-       </StackPanel.ChildrenTransitions>
-       <TextBlock x:Name="DetailDisplayName" VerticalAlignment="Center" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/>
-       <Border x:Name="AliasEditor" Visibility="Collapsed"
+      <Grid ColumnSpacing="32" RowSpacing="12">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <TextBlock x:Name="DetailDisplayName" Grid.Column="0" VerticalAlignment="Center" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/>
+       <Border x:Name="AliasEditor" Grid.Row="1" Grid.ColumnSpan="2" Visibility="Collapsed"
                MaxWidth="1240" HorizontalAlignment="Left" Opacity="0"
                Background="{ThemeResource DisplayCoreSurfaceSecondaryBrush}"
                BorderBrush="{ThemeResource DisplayCoreBorderBrush}"
@@ -288,36 +268,30 @@
          </Grid>
         </StackPanel>
        </Border>
-        <StackPanel x:Name="DisplayDetails" Spacing="8"/>
-        <Border x:Name="PrimaryDisplayAction" Visibility="Collapsed"
-                Background="{ThemeResource DisplayCoreSurfaceSecondaryBrush}"
-                BorderBrush="{ThemeResource DisplayCoreBorderBrush}" BorderThickness="1"
-                CornerRadius="10" Padding="12,10">
-         <Grid ColumnSpacing="16">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <StackPanel Spacing="2" VerticalAlignment="Center">
-           <TextBlock x:Name="PrimaryDisplayActionTitle" Text="Primary display"
-                      Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/>
-           <TextBlock x:Name="PrimaryDisplayActionDescription"
-                      Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/>
-          </StackPanel>
-          <Button x:Name="MakePrimaryDisplayButton" Grid.Column="1" Content="Make primary"
-                  Click="MakePrimaryDisplayClicked" VerticalAlignment="Center"
-                  Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/>
-         </Grid>
-        </Border>
-        <Button Click="WindowsSettingsClicked" HorizontalAlignment="Right" Style="{StaticResource DisplayCoreQuietButtonStyle}"><StackPanel Orientation="Horizontal" Spacing="7"><TextBlock Text="Open in Windows Settings"/><Viewbox Width="13" Height="13"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel></Button>
-      </StackPanel>
+        <StackPanel x:Name="DisplayDetails" Grid.Row="2" Grid.Column="0"
+                    Spacing="8" HorizontalAlignment="Stretch"/>
+        <StackPanel Grid.Row="2" Grid.Column="1" HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom" Margin="0,0,48,0" Spacing="4">
+         <Button x:Name="MakePrimaryDisplayButton" Content="Set As Primary"
+                 Click="MakePrimaryDisplayClicked" HorizontalAlignment="Right"
+                 Style="{StaticResource DisplayCorePrimaryActionButtonStyle}"
+                 Visibility="Collapsed"/>
+         <Button Click="WindowsSettingsClicked" HorizontalAlignment="Right" Style="{StaticResource DisplayCoreQuietButtonStyle}"><StackPanel Orientation="Horizontal" Spacing="7"><TextBlock Text="Open in Windows Settings"/><Viewbox Width="13" Height="13"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel></Button>
+        </StackPanel>
+      </Grid>
      </Border>
      <Border Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="16">
-      <StackPanel Spacing="10">
-       <TextBlock Text="Currently set wallpaper" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/>
-       <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-        <Image x:Name="DisplayWallpaperImage" Height="65" Stretch="Uniform"/>
-        <StackPanel Grid.Column="1" Spacing="4"><TextBlock x:Name="DisplayWallpaperName" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="DisplayWallpaperSize" Style="{StaticResource DisplayCoreMetadataTextStyle}"/></StackPanel>
-       </Grid>
-       <Button Content="Change Wallpaper" Click="ChangeWallpaperClicked" HorizontalAlignment="Left"/>
-      </StackPanel>
+      <Grid ColumnSpacing="32">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+       <StackPanel Grid.Column="0" Spacing="10">
+        <TextBlock Text="Currently set wallpaper" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/>
+        <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+         <Image x:Name="DisplayWallpaperImage" Height="65" Stretch="Uniform"/>
+         <StackPanel Grid.Column="1" Spacing="4"><TextBlock x:Name="DisplayWallpaperName" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="DisplayWallpaperSize" Style="{StaticResource DisplayCoreMetadataTextStyle}"/></StackPanel>
+        </Grid>
+        <Button Content="Change Wallpaper" Click="ChangeWallpaperClicked" HorizontalAlignment="Left"/>
+       </StackPanel>
+      </Grid>
      </Border>
      <StackPanel x:Name="DisconnectedDisplaysSection" Spacing="8" Visibility="Collapsed"><TextBlock Text="Disconnected displays" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/><StackPanel x:Name="KnownDisplaysList" Spacing="6"/></StackPanel>
     </StackPanel>

@@ -420,7 +420,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         var display = _topology.SelectedDisplay;
         SelectedDisplayName.Text = DetailDisplayName.Text = display is null ? "Select a display" : display.Name + (display.IsPrimary ? " · Primary" : "");
         DashboardPropertiesLeft.Children.Clear(); DashboardPropertiesRight.Children.Clear(); DisplayDetails.Children.Clear();
-        PrimaryDisplayAction.Visibility = display is null ? Visibility.Collapsed : Visibility.Visible;
+        MakePrimaryDisplayButton.Visibility = display is { IsPrimary: false }
+            ? Visibility.Visible : Visibility.Collapsed;
         if (display is null || details is null) return;
         Property(DashboardPropertiesLeft, "Resolution", details.Resolution);
         Property(DashboardPropertiesLeft, "Refresh rate", details.RefreshRate);
@@ -435,16 +436,6 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         Property(DisplayDetails, "DisplayCore ID", details.PersistentIdentity);
         var primaryPending = display.Identity is { } displayId
             && _topology.PendingPrimaryIdentity == displayId;
-        PrimaryDisplayActionTitle.Text = display.IsPrimary
-            ? "Current primary display"
-            : primaryPending ? "Primary display change ready" : "Make this my primary display";
-        PrimaryDisplayActionDescription.Text = display.IsPrimary
-            ? "Windows currently uses this display as the primary desktop."
-            : primaryPending
-                ? "Choose Apply layout to make this display primary."
-                : "Apps and new windows will open on this display by default.";
-        MakePrimaryDisplayButton.Visibility = display.IsPrimary ? Visibility.Collapsed : Visibility.Visible;
-        MakePrimaryDisplayButton.Content = primaryPending ? "Selected" : "Make primary";
         MakePrimaryDisplayButton.IsEnabled = !_applyingDisplayLayout && !primaryPending;
         if (_editingAlias != display.Identity)
         {
@@ -587,22 +578,14 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         RenameDisplayButton.IsEnabled = !_applyingDisplayLayout && _topology.SelectedIdentity is not null;
         ResetDisplayLayoutButton.IsEnabled = !_applyingDisplayLayout && _topology.HasPendingChanges;
         ApplyDisplayLayoutButton.IsEnabled = !_applyingDisplayLayout && _topology.CanApplyPendingLayout;
+        DisplayLayoutChangedStatus.Visibility = _topology.HasPendingChanges
+            ? Visibility.Visible : Visibility.Collapsed;
         if (_topology.SelectedDisplay is { } selected)
         {
             var primaryPending = selected.Identity is { } selectedId
                 && _topology.PendingPrimaryIdentity == selectedId;
             MakePrimaryDisplayButton.IsEnabled = !_applyingDisplayLayout && !selected.IsPrimary && !primaryPending;
         }
-        DisplayLayoutHintTitle.Text = !identitiesAvailable
-            ? "Layout editing unavailable"
-            : _topology.HasPendingChanges
-                ? "Layout preview ready"
-                : "Preview your layout";
-        DisplayLayoutHint.Text = !identitiesAvailable
-            ? "Layout editing is unavailable until every active display has a trusted persistent identity."
-            : _topology.HasPendingChanges
-                ? "Review the arrangement, then choose Apply layout—or Reset to discard it."
-                : "Drag a display to a new position. Choose Apply layout when it looks right.";
     }
 
     private void SetDisplayLayoutNotice(string title, string message, InfoBarSeverity severity)
