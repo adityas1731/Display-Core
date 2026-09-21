@@ -38,10 +38,12 @@ public sealed class DisplayTopologyViewModel
     private KnownDisplayPresentation[] _known = [];
     private string[] _warnings = [];
     private readonly Dictionary<DisplayIdentity, DesktopPosition> _pendingPositions = [];
+    private DisplayIdentity? _pendingPrimaryIdentity;
 
     public DisplayIdentity? SelectedIdentity { get; private set; }
     public int Revision { get; private set; }
-    public bool HasPendingChanges => _pendingPositions.Count > 0;
+    public DisplayIdentity? PendingPrimaryIdentity => _pendingPrimaryIdentity;
+    public bool HasPendingChanges => _pendingPositions.Count > 0 || _pendingPrimaryIdentity is not null;
     public bool CanApplyPendingLayout => HasPendingChanges && Displays.All(display => display.Identity is not null)
         && IsPendingLayoutValid;
     public bool ExposePendingLayoutEditing => _discovered.Length > 0;
@@ -100,6 +102,7 @@ public sealed class DisplayTopologyViewModel
         _discovered = next;
         _known = known;
         _pendingPositions.Clear();
+        _pendingPrimaryIdentity = null;
         SelectedIdentity = previousSelection is { } selected
             && next.Any(display => display.Identity == selected)
                 ? selected
@@ -153,10 +156,21 @@ public sealed class DisplayTopologyViewModel
         return true;
     }
 
+    public bool SetPendingPrimary(DisplayIdentity identity)
+    {
+        var display = _discovered.SingleOrDefault(item => item.Identity == identity);
+        if (display is null) return false;
+        DisplayIdentity? next = display.IsPrimary ? null : identity;
+        if (_pendingPrimaryIdentity == next) return false;
+        _pendingPrimaryIdentity = next;
+        return true;
+    }
+
     public bool CancelPending()
     {
-        if (_pendingPositions.Count == 0) return false;
+        if (_pendingPositions.Count == 0 && _pendingPrimaryIdentity is null) return false;
         _pendingPositions.Clear();
+        _pendingPrimaryIdentity = null;
         return true;
     }
 
@@ -176,7 +190,10 @@ public sealed class DisplayTopologyViewModel
             if (display.Identity is not { } id)
                 throw new InvalidOperationException("Every display must have a trusted persistent identity.");
             var requested = _pendingPositions.TryGetValue(id, out var position) ? position : display.Position;
-            return new DisplayLayoutTarget(id, display.IsPrimary, display.Position, requested,
+            var primary = _pendingPrimaryIdentity is { } pendingPrimary
+                ? id == pendingPrimary
+                : display.IsPrimary;
+            return new DisplayLayoutTarget(id, display.IsPrimary, primary, display.Position, requested,
                 display.Resolution, display.RefreshRate, display.Orientation);
         }).ToArray());
     }

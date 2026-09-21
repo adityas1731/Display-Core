@@ -8,6 +8,7 @@ namespace DisplayCore.Application.Displays;
 
 public sealed record DisplayLayoutTarget(
     DisplayIdentity DisplayId,
+    bool OriginalPrimary,
     bool Primary,
     DesktopPosition OriginalPosition,
     DesktopPosition RequestedPosition,
@@ -149,7 +150,8 @@ public sealed class DisplayLayoutService(
                 return (null, entry.Identity?.Result == IdentityResult.Ambiguous
                         ? ProfileApplyStatus.Ambiguous : ProfileApplyStatus.Unavailable,
                     $"Active display '{entry.Display.Name}' does not have a unique trusted persistent identity.");
-            targets.Add(new(id, entry.Display.IsPrimary, entry.Display.Position, entry.Display.Position,
+            targets.Add(new(id, entry.Display.IsPrimary, entry.Display.IsPrimary,
+                entry.Display.Position, entry.Display.Position,
                 entry.Display.Resolution, entry.Display.RefreshRate, entry.Display.Orientation));
         }
         return (targets, ProfileApplyStatus.Applied, null);
@@ -163,7 +165,7 @@ public sealed class DisplayLayoutService(
         {
             var current = actual.SingleOrDefault(item => item.DisplayId == target.DisplayId);
             if (current is null) return $"Display {target.DisplayId} is no longer active.";
-            if (current.Primary != target.Primary || current.OriginalPosition != target.OriginalPosition
+            if (current.Primary != target.OriginalPrimary || current.OriginalPosition != target.OriginalPosition
                 || current.Resolution != target.Resolution || current.RefreshRate != target.RefreshRate
                 || current.Orientation != target.Orientation)
                 return $"Display {target.DisplayId} changed mode, position, orientation, or primary state.";

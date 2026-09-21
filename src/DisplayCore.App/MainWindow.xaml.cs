@@ -420,6 +420,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         var display = _topology.SelectedDisplay;
         SelectedDisplayName.Text = DetailDisplayName.Text = display is null ? "Select a display" : display.Name + (display.IsPrimary ? " · Primary" : "");
         DashboardPropertiesLeft.Children.Clear(); DashboardPropertiesRight.Children.Clear(); DisplayDetails.Children.Clear();
+        PrimaryDisplayAction.Visibility = display is null ? Visibility.Collapsed : Visibility.Visible;
         if (display is null || details is null) return;
         Property(DashboardPropertiesLeft, "Resolution", details.Resolution);
         Property(DashboardPropertiesLeft, "Refresh rate", details.RefreshRate);
@@ -432,6 +433,19 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         Property(DisplayDetails, "Orientation", details.Orientation); Property(DisplayDetails, "Connection", details.Connection);
         Property(DisplayDetails, "Status", display.IsPrimary ? "Active · Primary" : "Active");
         Property(DisplayDetails, "DisplayCore ID", details.PersistentIdentity);
+        var primaryPending = display.Identity is { } displayId
+            && _topology.PendingPrimaryIdentity == displayId;
+        PrimaryDisplayActionTitle.Text = display.IsPrimary
+            ? "Current primary display"
+            : primaryPending ? "Primary display change ready" : "Make this my primary display";
+        PrimaryDisplayActionDescription.Text = display.IsPrimary
+            ? "Windows currently uses this display as the primary desktop."
+            : primaryPending
+                ? "Choose Apply layout to make this display primary."
+                : "Apps and new windows will open on this display by default.";
+        MakePrimaryDisplayButton.Visibility = display.IsPrimary ? Visibility.Collapsed : Visibility.Visible;
+        MakePrimaryDisplayButton.Content = primaryPending ? "Selected" : "Make primary";
+        MakePrimaryDisplayButton.IsEnabled = !_applyingDisplayLayout && !primaryPending;
         if (_editingAlias != display.Identity)
         {
             _ = SetAliasEditorOpenAsync(false);
@@ -505,6 +519,18 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             InfoBarSeverity.Informational);
     }
 
+    private void MakePrimaryDisplayClicked(object sender, RoutedEventArgs args)
+    {
+        if (_applyingDisplayLayout || _topology.SelectedIdentity is not { } identity
+            || !_topology.SetPendingPrimary(identity)) return;
+        DisplaysTopology.Show(_topology);
+        UpdateDisplayLayoutActions();
+        RenderSelectedDisplay();
+        SetDisplayLayoutNotice("Primary display change ready",
+            "Review the layout, then choose Apply layout. Nothing has changed in Windows yet.",
+            InfoBarSeverity.Informational);
+    }
+
     private async void ApplyDisplayLayoutClicked(object sender, RoutedEventArgs args)
     {
         if (!EnsureBackgroundActivity() || _displayLayout is null || _applyingDisplayLayout
@@ -561,6 +587,12 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         RenameDisplayButton.IsEnabled = !_applyingDisplayLayout && _topology.SelectedIdentity is not null;
         ResetDisplayLayoutButton.IsEnabled = !_applyingDisplayLayout && _topology.HasPendingChanges;
         ApplyDisplayLayoutButton.IsEnabled = !_applyingDisplayLayout && _topology.CanApplyPendingLayout;
+        if (_topology.SelectedDisplay is { } selected)
+        {
+            var primaryPending = selected.Identity is { } selectedId
+                && _topology.PendingPrimaryIdentity == selectedId;
+            MakePrimaryDisplayButton.IsEnabled = !_applyingDisplayLayout && !selected.IsPrimary && !primaryPending;
+        }
         DisplayLayoutHintTitle.Text = !identitiesAvailable
             ? "Layout editing unavailable"
             : _topology.HasPendingChanges

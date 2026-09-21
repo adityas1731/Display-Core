@@ -162,6 +162,91 @@ public sealed class DisplayLayoutTests
     }
 
     [TestMethod]
+    public void Primary_candidate_is_ephemeral_no_op_for_current_primary_and_resettable()
+    {
+        var primary = Id(); var other = Id();
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(Entry(primary, 0, 0, primary: true), Entry(other, 1920, 0)));
+
+        Assert.IsFalse(model.SetPendingPrimary(primary));
+        Assert.IsFalse(model.HasPendingChanges);
+        Assert.IsTrue(model.SetPendingPrimary(other));
+        Assert.AreEqual(other, model.PendingPrimaryIdentity);
+        Assert.IsTrue(model.CanApplyPendingLayout);
+        Assert.IsTrue(model.CreateLayoutRequest().Displays.Single(target => target.DisplayId == other).Primary);
+        Assert.IsFalse(model.CreateLayoutRequest().Displays.Single(target => target.DisplayId == primary).Primary);
+
+        Assert.IsTrue(model.CancelPending());
+        Assert.IsNull(model.PendingPrimaryIdentity);
+        Assert.IsFalse(model.HasPendingChanges);
+    }
+
+    [TestMethod]
+    public void Material_topology_change_invalidates_pending_primary_candidate()
+    {
+        var primary = Id(); var other = Id();
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(Entry(primary, 0, 0, primary: true), Entry(other, 1920, 0)));
+        model.SetPendingPrimary(other);
+
+        model.Update(Snapshot(Entry(primary, 0, 0, primary: true), Entry(other, 1920, 200)));
+
+        Assert.IsNull(model.PendingPrimaryIdentity);
+        Assert.IsFalse(model.HasPendingChanges);
+    }
+
+    [TestMethod]
+    public async Task Layout_service_changes_primary_and_preserves_the_rest_of_topology()
+    {
+        var first = Id(); var second = Id();
+        var snapshot = Snapshot(Entry(first, 0, 0, primary: true), Entry(second, 1920, 120));
+        var applier = new Applier();
+        var service = new DisplayLayoutService(new Provider(snapshot), applier, new Transitions());
+        var request = new DisplayLayoutRequest(snapshot.Displays.Select(entry =>
+        {
+            var id = entry.Identity!.Id!.Value;
+            return new DisplayLayoutTarget(id, entry.Display.IsPrimary, id == second,
+                entry.Display.Position, entry.Display.Position,
+                entry.Display.Resolution, entry.Display.RefreshRate, entry.Display.Orientation);
+        }).ToArray());
+
+        var result = await service.ApplyAsync(request);
+
+        Assert.IsTrue(result.Succeeded);
+        var targets = applier.Profile!.Displays;
+        Assert.IsTrue(targets.Single(target => target.DisplayId == second).Primary);
+        Assert.AreEqual(new DesktopPosition(0, 0), targets.Single(target => target.DisplayId == second).Position);
+        Assert.AreEqual(new DesktopPosition(-1920, -120), targets.Single(target => target.DisplayId == first).Position);
+        Assert.AreEqual(snapshot.Displays[0].Display.Resolution,
+            targets.Single(target => target.DisplayId == first).Resolution);
+        Assert.AreEqual(snapshot.Displays[1].Display.RefreshRate,
+            targets.Single(target => target.DisplayId == second).RefreshRate);
+    }
+
+    [TestMethod]
+    public async Task Layout_service_rejects_stale_primary_state_before_native_apply()
+    {
+        var first = Id(); var second = Id();
+        var baseline = Snapshot(Entry(first, 0, 0, primary: true), Entry(second, 1920, 0));
+        var changed = Snapshot(Entry(first, 0, 0), Entry(second, 1920, 0, primary: true));
+        var applier = new Applier();
+        var service = new DisplayLayoutService(new Provider(changed), applier, new Transitions());
+        var request = new DisplayLayoutRequest(baseline.Displays.Select(entry =>
+        {
+            var id = entry.Identity!.Id!.Value;
+            return new DisplayLayoutTarget(id, entry.Display.IsPrimary, id == second,
+                entry.Display.Position, entry.Display.Position,
+                entry.Display.Resolution, entry.Display.RefreshRate, entry.Display.Orientation);
+        }).ToArray());
+
+        var result = await service.ApplyAsync(request);
+
+        Assert.AreEqual(ProfileApplyStatus.FailedBeforeMutation, result.ApplyResult.Status);
+        Assert.IsFalse(result.ApplyResult.NativeMutationAttempted);
+        Assert.IsNull(applier.Profile);
+    }
+
+    [TestMethod]
     public async Task Layout_service_builds_ephemeral_profile_preserving_mode_and_primary()
     {
         var first = Id(); var second = Id();
@@ -230,7 +315,7 @@ public sealed class DisplayLayoutTests
         var snapshot = new DisplaySnapshot(DateTimeOffset.UtcNow, [entry], []);
         var applier = new Applier();
         var service = new DisplayLayoutService(new Provider(snapshot), applier, new Transitions());
-        var request = new DisplayLayoutRequest([new(id, true, new(0, 0), new(10, 0),
+        var request = new DisplayLayoutRequest([new(id, true, true, new(0, 0), new(10, 0),
             new(1920, 1080), new(60, 1), DisplayOrientation.Landscape)]);
 
         var blocked = await service.ApplyAsync(request);
@@ -268,7 +353,7 @@ public sealed class DisplayLayoutTests
     {
         var id = entry.Identity!.Id!.Value;
         var requested = changes.FirstOrDefault(change => change.Id == id);
-        return new DisplayLayoutTarget(id, entry.Display.IsPrimary, entry.Display.Position,
+        return new DisplayLayoutTarget(id, entry.Display.IsPrimary, entry.Display.IsPrimary, entry.Display.Position,
             requested.Id == id ? requested.Position : entry.Display.Position, entry.Display.Resolution,
             entry.Display.RefreshRate, entry.Display.Orientation);
     }).ToArray());

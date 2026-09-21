@@ -289,6 +289,23 @@
         </StackPanel>
        </Border>
         <StackPanel x:Name="DisplayDetails" Spacing="8"/>
+        <Border x:Name="PrimaryDisplayAction" Visibility="Collapsed"
+                Background="{ThemeResource DisplayCoreSurfaceSecondaryBrush}"
+                BorderBrush="{ThemeResource DisplayCoreBorderBrush}" BorderThickness="1"
+                CornerRadius="10" Padding="12,10">
+         <Grid ColumnSpacing="16">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+           <TextBlock x:Name="PrimaryDisplayActionTitle" Text="Primary display"
+                      Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/>
+           <TextBlock x:Name="PrimaryDisplayActionDescription"
+                      Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/>
+          </StackPanel>
+          <Button x:Name="MakePrimaryDisplayButton" Grid.Column="1" Content="Make primary"
+                  Click="MakePrimaryDisplayClicked" VerticalAlignment="Center"
+                  Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/>
+         </Grid>
+        </Border>
         <Button Click="WindowsSettingsClicked" HorizontalAlignment="Right" Style="{StaticResource DisplayCoreQuietButtonStyle}"><StackPanel Orientation="Horizontal" Spacing="7"><TextBlock Text="Open in Windows Settings"/><Viewbox Width="13" Height="13"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel></Button>
       </StackPanel>
      </Border>
