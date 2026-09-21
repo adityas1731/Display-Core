@@ -16,7 +16,7 @@ public sealed class WindowsStartupRegistration : IStartupRegistration
 {
     private const string ValueName = "DisplayCore";
     private readonly IUserRunRegistry _registry;
-    private readonly string _command;
+    private readonly string _executablePath;
     private readonly ILogger<WindowsStartupRegistration> _logger;
 
     public WindowsStartupRegistration(ILogger<WindowsStartupRegistration>? logger = null)
@@ -27,24 +27,30 @@ public sealed class WindowsStartupRegistration : IStartupRegistration
         ILogger<WindowsStartupRegistration>? logger = null)
     {
         _registry = registry;
-        _command = BuildCommand(executablePath);
+        _executablePath = Path.GetFullPath(executablePath);
         _logger = FailureIsolatedLogger.Wrap(logger);
     }
 
-    public bool IsEnabled()
+    public bool IsEnabled(bool startMinimized)
     {
-        try { return string.Equals(_registry.Read(ValueName), _command, StringComparison.OrdinalIgnoreCase); }
+        try
+        {
+            var registered = _registry.Read(ValueName);
+            return string.Equals(registered, BuildCommand(_executablePath), StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(registered, BuildLegacyCommand(_executablePath, startMinimized),
+                    StringComparison.OrdinalIgnoreCase);
+        }
         catch (Exception exception)
         {
             throw new StartupRegistrationException("Could not read the per-user startup registration.", exception);
         }
     }
 
-    public void SetEnabled(bool enabled)
+    public void SetEnabled(bool enabled, bool startMinimized)
     {
         try
         {
-            if (enabled) _registry.Write(ValueName, _command);
+            if (enabled) _registry.Write(ValueName, BuildCommand(_executablePath));
             else _registry.Delete(ValueName);
             _logger.LogInformation("Per-user startup registration {StartupState}.", enabled ? "enabled" : "disabled");
         }
@@ -58,7 +64,13 @@ public sealed class WindowsStartupRegistration : IStartupRegistration
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
         if (executablePath.Contains('"')) throw new ArgumentException("Executable path cannot contain a quote.", nameof(executablePath));
-        return $"\"{Path.GetFullPath(executablePath)}\" --background";
+        return $"\"{Path.GetFullPath(executablePath)}\" {StartupLaunchDecision.WindowsStartupArgument}";
+    }
+
+    private static string BuildLegacyCommand(string executablePath, bool startMinimized)
+    {
+        var command = $"\"{Path.GetFullPath(executablePath)}\"";
+        return startMinimized ? command + " " + StartupLaunchDecision.LegacyBackgroundArgument : command;
     }
 
     private sealed class UserRunRegistry : IUserRunRegistry

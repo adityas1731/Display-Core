@@ -217,7 +217,7 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
                     && resolution.Candidates.Contains(target.DisplayId));
                 return new(null, ambiguous ? ProfileApplyStatus.Ambiguous : ProfileApplyStatus.Unavailable,
                     [ambiguous ? $"Required display {target.DisplayId} resolves ambiguously."
-                        : $"Required display {target.DisplayId} is not currently available through CCD."]);
+                        : UnavailableDisplayDiagnostic(target.DisplayId, knownDisplays)]);
             }
             if (indexes.Length != 1)
                 return new(null, ProfileApplyStatus.Ambiguous,
@@ -233,6 +233,21 @@ public sealed class WindowsDisplayProfileApplier : IDisplayProfileApplier
         return graphErrors.Count == 0
             ? new(new(paths, modes), ProfileApplyStatus.Applied, [])
             : new(null, ProfileApplyStatus.FailedBeforeMutation, graphErrors);
+    }
+
+    private static string UnavailableDisplayDiagnostic(DisplayIdentity id, IReadOnlyList<KnownDisplay> knownDisplays)
+    {
+        var known = knownDisplays.FirstOrDefault(display => display.Id == id);
+        var name = SanitizeDiagnosticValue(known?.FriendlyName, "Unknown display");
+        var connector = known?.LastConnection?.Connection.ToString() ?? DisplayConnection.Unknown.ToString();
+        return $"Required display unavailable through CCD: displayId=\"{id}\" name=\"{name}\" connector=\"{connector}\".";
+    }
+
+    private static string SanitizeDiagnosticValue(string? value, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return fallback;
+        var normalized = new string(value.Trim().Where(character => !char.IsControl(character)).ToArray());
+        return string.IsNullOrWhiteSpace(normalized) ? fallback : normalized.Replace('"', '\'');
     }
 
     private RecoveryBaseline CaptureRecoveryProfile(DisplaySnapshot snapshot, IReadOnlyList<KnownDisplay> known)

@@ -434,6 +434,10 @@ test-results/
 # Icon must end with two \r
 Icon
 
+# DisplayCore's checked-in application icon assets.
+!src/DisplayCore.App/Assets/Icon/
+!src/DisplayCore.App/Assets/Icon/**
+
 
 # Thumbnails
 ._*

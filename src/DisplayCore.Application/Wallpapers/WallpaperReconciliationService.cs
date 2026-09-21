@@ -7,7 +7,10 @@ using Microsoft.Extensions.Logging;
 
 namespace DisplayCore.Application.Wallpapers;
 
-/// <summary>Serial reconciliation. Topology epochs protect saved intent; confirmed stable observations capture manual changes.</summary>
+/// <summary>
+/// Serial, observation-only reconciliation. Topology epochs defer capture while mappings settle; confirmed stable
+/// observations update remembered state. Only WallpaperApplyService may request a native wallpaper mutation.
+/// </summary>
 public sealed class WallpaperReconciliationService(IDisplayProvider discovery, IWallpaperProvider wallpapers,
     IWallpaperStore store, TimeProvider? timeProvider = null, IWallpaperDecisionSink? decisions = null,
     ILogger<WallpaperReconciliationService>? logger = null) : IDisplayProvider
@@ -15,10 +18,8 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
     private const int RequiredConvergedReads = 3;
     private const int RequiredManualReads = 2;
     private static readonly TimeSpan RequiredManualObservationSpan = TimeSpan.FromSeconds(6);
-    private const int MaximumRestoreAttempts = 3;
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly Dictionary<DisplayIdentity, RestoreOperation> _operations = [];
     private readonly Dictionary<DisplayIdentity, ManualCandidate> _manualCandidates = [];
     private string? _topology;
     private long _topologySince;
@@ -28,15 +29,6 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
     private int _transientWarningsRequested;
     private volatile bool _showTransientWarnings;
     private readonly ILogger<WallpaperReconciliationService> _logger = FailureIsolatedLogger.Wrap(logger);
-
-    private sealed class RestoreOperation
-    {
-        public int Attempts;
-        public bool AwaitingConfirmation;
-        public bool Confirmed;
-        public int ConfirmationReads;
-        public string? Warning;
-    }
 
     private sealed class ManualCandidate(string? path, long firstSeen)
     {
@@ -65,7 +57,7 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                 _showTransientWarnings = true;
             WriteDecision(new(_time.GetUtcNow(), null, null, null, _topology ?? "{}", null, null, null, null, null,
                 "Discovery start", "Starting display discovery and identity reconciliation.", _protectingTopology,
-                _operations.Values.Sum(operation => operation.Attempts)));
+                0));
             DisplaySnapshot snapshot;
             try { snapshot = await discovery.GetDisplaysAsync(cancellationToken); }
             catch { ResetTopology(); throw; }
@@ -99,11 +91,18 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
             {
                 await using var session = await store.OpenAsync(cancellationToken);
                 var assignments = session.Assignments.ToDictionary(a => a.DisplayId);
-                if (changed) EnsureOperations(session.Assignments);
 
                 var observations = snapshot.Displays.ToDictionary(
                     e => e.Display.EnumerationId,
                     e => SingleObservation(e, inspection));
+                var observedPicturePaths = inspection.DesktopState == WallpaperDesktopState.Picture
+                    ? snapshot.Displays.Where(IsEligible)
+                        .Select(entry => observations[entry.Display.EnumerationId])
+                        .Where(observation => observation.State == WallpaperReadState.Image
+                            && !string.IsNullOrWhiteSpace(observation.Path))
+                        .Select(observation => observation.Path!)
+                        .ToArray()
+                    : [];
                 foreach (var entry in snapshot.Displays)
                 {
                     var observation = observations[entry.Display.EnumerationId];
@@ -114,30 +113,11 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                             : "A unique attached IDesktopWallpaper monitor is available.", _protectingTopology, 0));
                 }
 
-                // Two or more trusted assignments diverging together is topology churn, not plausible
-                // independent user intent. Re-enter protection even if Windows reports it late.
-                var correlatedDivergence = settled && inspection.CanManage && snapshot.Displays.Count(e =>
-                {
-                    if (!IsEligible(e) || e.Identity?.Id is not { } id || !assignments.TryGetValue(id, out var saved)
-                        || saved.Path is null || !wallpapers.FileExists(saved.Path)) return false;
-                    var current = observations[e.Display.EnumerationId];
-                    return current.State is WallpaperReadState.Image or WallpaperReadState.NoImage
-                        && !SamePath(saved.Path, current.Path);
-                }) >= 2;
-                var restartedProtection = correlatedDivergence && !_protectingTopology;
-                    if (restartedProtection)
-                    {
-                        _logger.LogWarning("A correlated late Windows wallpaper overwrite was detected; protected assignments will be restored.");
-                    BeginProtection();
-                    EnsureOperations(assignments.Values);
-                }
-
                 WriteDecision(new(_time.GetUtcNow(), null, null, null, signature, null, null, null, null, null,
-                    "Reconcile", changed ? "Topology changed; trusted assignments protected."
-                        : restartedProtection ? "Correlated wallpaper divergence; topology protection restarted."
-                        : correlatedDivergence ? "Correlated wallpaper divergence is contained by topology protection."
-                        : settled ? "Stable topology observation." : "Topology is settling.",
-                    _protectingTopology, _operations.Values.Sum(o => o.Attempts)));
+                    "Reconcile", changed ? "Topology changed; wallpaper observation deferred while mappings settle."
+                        : settled ? "Stable topology observation; Windows remains authoritative."
+                        : "Topology is settling; no wallpaper mutation is permitted.",
+                    _protectingTopology, 0));
 
                 var dirty = false;
                 var entries = new List<DisplayEntry>();
@@ -154,7 +134,7 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                         ? null
                         : current.Warning ?? inspection.Warning;
                     var action = "No-op";
-                    var reason = "Current wallpaper equals the trusted assignment.";
+                    var reason = "Current wallpaper equals the remembered assignment.";
                     var entryConverged = true;
 
                     if (!eligible)
@@ -172,110 +152,24 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                     }
                     else if (!inspection.CanManage || current.State is WallpaperReadState.Unavailable or WallpaperReadState.Unmapped)
                     {
-                        state = WallpaperRestoreState.Unavailable;
-                        action = "Unresolved";
+                        var externallyManaged = inspection.DesktopState is WallpaperDesktopState.Slideshow
+                            or WallpaperDesktopState.Spotlight or WallpaperDesktopState.SolidColor
+                            or WallpaperDesktopState.Span or WallpaperDesktopState.Disabled
+                            or WallpaperDesktopState.RemoteSession;
+                        state = externallyManaged ? WallpaperRestoreState.ExternallyManaged : WallpaperRestoreState.Unavailable;
+                        action = externallyManaged ? "Observe" : "Unresolved";
                         reason = inspection.Warning ?? current.Warning ?? "Wallpaper API or mapping is unavailable.";
-                        entryConverged = false;
+                        entryConverged = externallyManaged;
                     }
-                    else if (saved?.Path is { } storedPath && !wallpapers.FileExists(storedPath))
+                    else if (_protectingTopology)
                     {
-                        state = WallpaperRestoreState.Blocked;
-                        warning = "Saved wallpaper file is missing or inaccessible; assignment retained: " + storedPath;
-                        reason = warning;
-                        _operations.TryAdd(id!.Value, new());
-                    }
-                    else if (_protectingTopology && saved is not null)
-                    {
-                        var operation = GetOperation(id!.Value);
-                        if (saved.Path is null)
-                        {
-                            state = WallpaperRestoreState.NoImage;
-                            reason = "A no-image choice is retained; T005 does not issue a global clear operation.";
-                        }
-                        else if (SamePath(saved.Path, current.Path))
-                        {
-                            state = operation.Attempts > 0 ? WallpaperRestoreState.Restored : WallpaperRestoreState.Current;
-                            if (!operation.Confirmed)
-                            {
-                                var now = _time.GetUtcNow();
-                                saved = saved with { LastConfirmed = now, LastRestored = operation.Attempts > 0 ? now : saved.LastRestored };
-                                assignments[id.Value] = saved;
-                                dirty = true;
-                            }
-                            operation.AwaitingConfirmation = false;
-                            operation.ConfirmationReads = 0;
-                            operation.Confirmed = true;
-                            operation.Warning = null;
-                            reason = operation.Attempts > 0 ? "Restore read back successfully." : "Trusted assignment is already current.";
-                        }
-                        else if (operation.AwaitingConfirmation)
-                        {
-                            operation.ConfirmationReads++;
-                            entryConverged = false;
-                            state = operation.ConfirmationReads >= 3 ? WallpaperRestoreState.Blocked : WallpaperRestoreState.Pending;
-                            warning = state == WallpaperRestoreState.Blocked
-                                ? "Windows did not confirm the restore; saved assignment remains protected."
-                                : "Waiting for Windows to confirm the applied wallpaper; saved assignment protected.";
-                            reason = warning;
-                        }
-                        else if (operation.Warning is not null || operation.Attempts >= MaximumRestoreAttempts)
-                        {
-                            entryConverged = false;
-                            state = WallpaperRestoreState.Blocked;
-                            warning = operation.Warning ?? "Restore attempt limit reached; saved assignment remains protected.";
-                            reason = warning;
-                        }
-                        else
-                        {
-                            entryConverged = false;
-                            operation.Attempts++;
-                            operation.AwaitingConfirmation = true;
-                            operation.Confirmed = false;
-                            operation.ConfirmationReads = 0;
-                            action = "Restore";
-                            reason = operation.Attempts == 1
-                                ? settled ? "Topology protection requires the trusted assignment."
-                                    : "Trusted identity and mapping are ready; protected first-pass restore before topology convergence."
-                                : "Windows diverged after a confirmed restore; reapplying within the bounded epoch limit.";
-                            try
-                            {
-                                WriteDecision(new(_time.GetUtcNow(), id, entry.Display.Name, entry.Identity?.Confidence.ToString(),
-                                    signature, current.MonitorId, current.MappingEvidence, current.Path, saved.Path,
-                                    WallpaperRestoreState.Pending, "SetWallpaper call", reason, true, operation.Attempts));
-                                await wallpapers.ApplyAsync(entry, saved.Path, cancellationToken);
-                                _logger.LogInformation(
-                                    "Wallpaper assignment restored for {DisplayName} ({DisplayCoreId}); file={WallpaperFile}; attempt={Attempt}.",
-                                    entry.Display.Name, id, SafeFileName(saved.Path), operation.Attempts);
-                                WriteDecision(new(_time.GetUtcNow(), id, entry.Display.Name, entry.Identity?.Confidence.ToString(),
-                                    signature, current.MonitorId, current.MappingEvidence, current.Path, saved.Path,
-                                    WallpaperRestoreState.Pending, "SetWallpaper complete",
-                                    "IDesktopWallpaper.SetWallpaper returned successfully; awaiting readback.", true, operation.Attempts));
-                                state = WallpaperRestoreState.Pending;
-                            }
-                            catch (WallpaperTransientException exception)
-                            {
-                                _logger.LogDebug(exception,
-                                    "Wallpaper restore mapping is temporarily unavailable for {DisplayName}; the bounded convergence window will retry.",
-                                    entry.Display.Name);
-                                operation.Attempts--;
-                                operation.AwaitingConfirmation = false;
-                                warning = _showTransientWarnings ? exception.Message : null;
-                                state = WallpaperRestoreState.Pending;
-                                action = "Retry";
-                                reason = exception.Message;
-                            }
-                            catch (WallpaperException exception)
-                            {
-                                _logger.LogError(exception,
-                                    "Wallpaper restore failed for {DisplayName} ({DisplayCoreId}); file={WallpaperFile}.",
-                                    entry.Display.Name, id, SafeFileName(saved.Path));
-                                operation.AwaitingConfirmation = false;
-                                operation.Warning = exception.Message;
-                                warning = exception.Message;
-                                state = WallpaperRestoreState.Blocked;
-                                reason = exception.Message;
-                            }
-                        }
+                        state = saved is not null && SamePath(saved.Path, current.Path)
+                            ? saved.Path is null ? WallpaperRestoreState.NoImage : WallpaperRestoreState.Current
+                            : WallpaperRestoreState.Settling;
+                        action = "Observe";
+                        reason = SamePath(saved?.Path, current.Path)
+                            ? "Remembered wallpaper already matches Windows; no mutation is required."
+                            : "Windows wallpaper differs from remembered state; capture is deferred until topology settles.";
                     }
                     else if (!settled)
                     {
@@ -309,6 +203,17 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                             _manualCandidates.Remove(id!.Value);
                             state = saved.Path is null ? WallpaperRestoreState.NoImage : WallpaperRestoreState.Current;
                         }
+                        else if (saved is not null && IsSuspectDuplicatedObservation(
+                                     id!.Value, observedPath, observedPicturePaths, assignments))
+                        {
+                            _manualCandidates.Remove(id!.Value);
+                            state = WallpaperRestoreState.Preserved;
+                            action = "Preserve";
+                            reason = "Trusted per-display assignment preserved; the observed Picture path is duplicated across displays or belongs to another display and cannot be attributed to this display.";
+                            _logger.LogInformation(
+                                "Wallpaper assignment preserved for {DisplayName} ({DisplayCoreId}); observedFile={ObservedFile}; reason=duplicate-or-cross-display observation.",
+                                entry.Display.Name, id, SafeFileName(observedPath));
+                        }
                         else
                         {
                             var candidate = ObserveCandidate(id!.Value, observedPath);
@@ -337,8 +242,10 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                     converged &= entryConverged;
                     WriteDecision(new(_time.GetUtcNow(), id, entry.Display.Name, entry.Identity?.Confidence.ToString(), signature,
                         current.MonitorId, current.MappingEvidence, current.Path, saved?.Path, state, action, reason,
-                        _protectingTopology, id.HasValue && _operations.TryGetValue(id.Value, out var logged) ? logged.Attempts : 0));
-                    entries.Add(Decorate(entry, new(current.Path, saved, current.MappingEvidence, eligible, state, warning), inspection.Position));
+                        _protectingTopology, 0));
+                    entries.Add(Decorate(entry,
+                        new(current.Path, saved, current.MappingEvidence, eligible, state, warning,
+                            inspection.DesktopState), inspection.Position));
                 }
 
                 if (_protectingTopology && settled)
@@ -348,7 +255,6 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
                     {
                         _protectingTopology = false;
                         _showTransientWarnings = false;
-                        _operations.Clear();
                         _manualCandidates.Clear();
                     }
                 }
@@ -369,13 +275,13 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
 
     public void BeginProfileTransition()
     {
-        _logger.LogInformation("Wallpaper protection requested for a display profile transition.");
+        _logger.LogDebug("Observation-only wallpaper settling requested for a display profile transition.");
         Interlocked.Exchange(ref _profileTransitionRequested, 1);
     }
 
     public void BeginConnectionTransition()
     {
-        _logger.LogInformation("Wallpaper protection requested for a display, reconnect, or resume transition.");
+        _logger.LogDebug("Observation-only wallpaper settling requested for a display, reconnect, or resume transition.");
         _showTransientWarnings = false;
         Interlocked.Exchange(ref _profileTransitionRequested, 1);
     }
@@ -393,23 +299,11 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
         return candidate;
     }
 
-    private RestoreOperation GetOperation(DisplayIdentity id)
-    {
-        if (!_operations.TryGetValue(id, out var operation)) _operations[id] = operation = new();
-        return operation;
-    }
-
-    private void EnsureOperations(IEnumerable<WallpaperAssignment> assignments)
-    {
-        foreach (var assignment in assignments) _operations.TryAdd(assignment.DisplayId, new());
-    }
-
     private void BeginProtection()
     {
         _protectingTopology = true;
         _showTransientWarnings = false;
         _convergedReads = 0;
-        _operations.Clear();
         _manualCandidates.Clear();
     }
 
@@ -450,6 +344,16 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
     }
 
     private static bool SamePath(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    private static bool IsSuspectDuplicatedObservation(DisplayIdentity displayId, string? observedPath,
+        IReadOnlyList<string> observedPicturePaths,
+        IReadOnlyDictionary<DisplayIdentity, WallpaperAssignment> assignments)
+    {
+        if (string.IsNullOrWhiteSpace(observedPath)) return false;
+        var duplicatedNow = observedPicturePaths.Count(path => SamePath(path, observedPath)) > 1;
+        var belongsToAnotherDisplay = assignments.Any(item => item.Key != displayId
+            && SamePath(item.Value.Path, observedPath));
+        return duplicatedNow || belongsToAnotherDisplay;
+    }
     private static string Topology(DisplaySnapshot snapshot) => JsonSerializer.Serialize(snapshot.Displays.Select(e => new
     {
         Id = e.Identity?.Id, Eligible = IsEligible(e), e.Display.DeviceIdentity, e.Display.IsActive,
@@ -458,7 +362,9 @@ public sealed class WallpaperReconciliationService(IDisplayProvider discovery, I
 
     private static DisplaySnapshot Unavailable(DisplaySnapshot snapshot, string warning) => snapshot with
     {
-        Displays = snapshot.Displays.Select(e => Decorate(e, new(null, null, "Unavailable", IsEligible(e), WallpaperRestoreState.Unavailable, warning), "Unavailable")).ToArray(),
+        Displays = snapshot.Displays.Select(e => Decorate(e,
+            new(null, null, "Unavailable", IsEligible(e), WallpaperRestoreState.Unavailable, warning,
+                WallpaperDesktopState.Unknown), "Unavailable")).ToArray(),
         Warnings = snapshot.Warnings.Append("Wallpaper: " + warning).ToArray()
     };
 

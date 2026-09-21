@@ -79,8 +79,12 @@ public sealed class DisplayDiscoveryService : IDisposable
             _logger.LogDebug("Display discovery completed with {ActiveDisplayCount} active displays and {WarningCount} warnings.",
                 snapshot.Displays.Count(display => display.Display.IsActive), snapshot.Warnings.Count);
             if (snapshot.Warnings.Count > 0)
+            {
                 _logger.LogWarning("Display discovery completed with {WarningCount} warnings; component diagnostics contain details.",
                     snapshot.Warnings.Count);
+                foreach (var warning in snapshot.Warnings)
+                    _logger.LogWarning("Display discovery warning detail: {Warning}", warning);
+            }
             return snapshot;
         }
         catch (Exception exception)

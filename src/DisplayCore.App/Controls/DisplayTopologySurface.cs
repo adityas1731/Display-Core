@@ -1,9 +1,13 @@
 using DisplayCore.Application.Presentation;
+using DisplayCore.Application.Displays;
 using DisplayCore.Core.Displays;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Windows.Foundation;
 
 namespace DisplayCore.App.Controls;
 
@@ -12,13 +16,23 @@ public sealed class DisplayTopologySurface : Canvas
     private const double MetadataHeight = 58;
     private const double SafeInset = 4;
     private const double MonitorGap = 2;
+    private const double NumberBadgeAreaHeight = 32;
     private DisplayTopologyViewModel? _model;
     private int _renderedRevision = -1;
     private DisplayIdentity? _renderedSelection;
     private IReadOnlyList<NormalizedDisplayTile> _layout = [];
     private readonly List<TileVisual> _visuals = [];
+    private readonly DisplayLayoutDragSession _drag = new();
+    private double _layoutUnit = 1;
+    private double _dragUnit = 1;
+    private double _dragVisualLeft;
+    private double _dragVisualTop;
 
     public bool FitHeightToTopology { get; set; }
+    public bool IsInteractive { get; set; }
+    public bool ShowDisplayNumbers { get; set; } = true;
+
+    private double DisplayNumberAreaHeight => ShowDisplayNumbers ? NumberBadgeAreaHeight : 0;
 
     public DisplayTopologySurface()
     {
@@ -31,6 +45,8 @@ public sealed class DisplayTopologySurface : Canvas
     }
 
     public event EventHandler? SelectionChanged;
+    public event EventHandler? LayoutChanged;
+    public event EventHandler? InvalidLayoutRejected;
 
     public void Show(DisplayTopologyViewModel model)
     {
@@ -42,6 +58,12 @@ public sealed class DisplayTopologySurface : Canvas
 
     public void RefreshTheme() => Render();
 
+    public void RefreshLayout()
+    {
+        _layout = _model?.Normalize() ?? [];
+        UpdateGeometry();
+    }
+
     private void UpdateAdaptiveHeight()
     {
         if (!FitHeightToTopology || ActualWidth <= 0 || _model is null) return;
@@ -52,7 +74,7 @@ public sealed class DisplayTopologySurface : Canvas
         var topologyWidth = layout.Max(tile => tile.X + tile.Width) - minX;
         var topologyHeight = layout.Max(tile => tile.Y + tile.Height) - minY;
         var target = TopologyViewportPresentation.HeightForWidth(
-            ActualWidth, topologyWidth, topologyHeight);
+            ActualWidth, topologyWidth, topologyHeight) + DisplayNumberAreaHeight;
         if (!double.IsFinite(Height) || Math.Abs(Height - target) > .5) Height = target;
     }
 
@@ -61,13 +83,17 @@ public sealed class DisplayTopologySurface : Canvas
         _renderedRevision = _model?.Revision ?? -1;
         _renderedSelection = _model?.SelectedIdentity;
         _layout = _model?.Normalize() ?? [];
-        var remaining = _visuals.ToList();
+        var previous = _visuals.ToList();
+        var reuse = DisplayVisualContinuity.MatchReusableIndices(
+            previous.Select(candidate => candidate.Display).ToArray(),
+            _layout.Select(tile => tile.Display).ToArray());
+        var retained = new HashSet<int>();
         _visuals.Clear();
-        foreach (var tile in _layout)
+        for (var index = 0; index < _layout.Count; index++)
         {
-            var visual = remaining.FirstOrDefault(candidate => tile.Display.Identity is { } identity
-                ? candidate.Display.Identity == identity
-                : candidate.Display.Identity is null && candidate.Display.DetectedName == tile.Display.DetectedName);
+            var tile = _layout[index];
+            var reusableIndex = reuse[index];
+            var visual = reusableIndex >= 0 ? previous[reusableIndex] : null;
             if (visual is null)
             {
                 visual = CreateDisplay(tile.Display, 1, 1);
@@ -75,12 +101,13 @@ public sealed class DisplayTopologySurface : Canvas
             }
             else
             {
-                remaining.Remove(visual);
+                retained.Add(reusableIndex);
                 UpdateDisplay(visual, tile.Display);
             }
             _visuals.Add(visual);
         }
-        foreach (var removed in remaining) Children.Remove(removed.Container);
+        for (var index = 0; index < previous.Count; index++)
+            if (!retained.Contains(index)) Children.Remove(previous[index].Container);
         UpdateGeometry();
     }
 
@@ -97,23 +124,31 @@ public sealed class DisplayTopologySurface : Canvas
         var usableWidth = Math.Max(1, ActualWidth - SafeInset * 2);
         usableWidth = Math.Min(usableWidth, TopologyViewportPresentation.MaximumCompositionWidth);
         var viewportLeft = (ActualWidth - usableWidth) / 2;
-        var usableHeight = Math.Max(1, ActualHeight - SafeInset * 2);
+        var numberAreaHeight = DisplayNumberAreaHeight;
+        var usableHeight = Math.Max(1, ActualHeight - SafeInset * 2 - numberAreaHeight);
         var screenHeight = Math.Max(1, usableHeight - MetadataHeight);
         var unit = Math.Min(usableWidth / topologyWidth, screenHeight / topologyHeight);
+        // The normalized topology uses a 0..1 desktop extent. Pointer translation needs
+        // UI pixels per native desktop pixel, not UI pixels per normalized unit.
+        var desktopExtent = _model?.DesktopExtent() ?? 1;
+        _layoutUnit = Math.Max(unit / desktopExtent, 0.000001);
         var originX = viewportLeft + (usableWidth - topologyWidth * unit) / 2 - minX * unit;
-        var originY = SafeInset + (usableHeight - (topologyHeight * unit + MetadataHeight)) / 2
+        var originY = SafeInset + numberAreaHeight
+            + (usableHeight - (topologyHeight * unit + MetadataHeight)) / 2
             - minY * unit;
         for (var index = 0; index < layout.Count; index++)
         {
             var tile = layout[index];
             var visual = _visuals[index];
-            var width = Math.Max(1, tile.Width * unit - MonitorGap * 2);
-            var height = Math.Max(1, tile.Height * unit - MonitorGap * 2);
+            var width = Math.Max(1, Math.Round(tile.Width * unit - MonitorGap * 2));
+            var height = Math.Max(1, Math.Round(tile.Height * unit - MonitorGap * 2));
             visual.Container.Width = visual.Button.Width = visual.Screen.Width = width;
             visual.Button.Height = visual.Screen.Height = height;
-            visual.Container.RowDefinitions[0].Height = new GridLength(height);
-            SetLeft(visual.Container, originX + tile.X * unit + MonitorGap);
-            SetTop(visual.Container, originY + tile.Y * unit + MonitorGap);
+            visual.Container.RowDefinitions[0].Height = new GridLength(numberAreaHeight);
+            visual.Container.RowDefinitions[1].Height = new GridLength(height);
+            SetLeft(visual.Container, Math.Round(originX + tile.X * unit + MonitorGap));
+            SetTop(visual.Container,
+                Math.Round(originY + tile.Y * unit + MonitorGap - numberAreaHeight));
         }
     }
 
@@ -134,22 +169,58 @@ public sealed class DisplayTopologySurface : Canvas
             new CornerRadius(8),
             wallpaper);
 
+        var number = new TextBlock
+        {
+            Text = display.DisplayNumber > 0 ? display.DisplayNumber.ToString() : "•",
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontFamily = new FontFamily("Segoe UI"),
+            Foreground = ResourceBrush("DisplayCoreAccentBrush"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            UseLayoutRounding = true
+        };
+        var numberBadge = new Border
+        {
+            Width = 26,
+            Height = 26,
+            Background = ResourceBrush("DisplayCoreAccentSoftBrush"),
+            BorderBrush = ResourceBrush("DisplayCoreAccentBorderBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(13),
+            Padding = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+            UseLayoutRounding = true,
+            Visibility = ShowDisplayNumbers ? Visibility.Visible : Visibility.Collapsed,
+            Child = number
+        };
+        var screenHost = new Grid();
+        // The whole tile owns pointer routing. Child imagery and labels are presentation-only
+        // so they can never become separate drag targets.
+        screenHost.IsHitTestVisible = false;
+        screenHost.Children.Add(screen);
         var button = new Button
         {
-            Tag = display.Identity, Content = screen, Width = width, Height = height,
+            Tag = display.Identity, Content = screenHost, Width = width, Height = height,
             MinWidth = 0, MinHeight = 0, Padding = new Thickness(0), CornerRadius = new CornerRadius(8),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
             BorderThickness = new Thickness(0),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            UseSystemFocusVisuals = true
+            UseSystemFocusVisuals = true,
+            UseLayoutRounding = true
         };
+        button.RenderTransformOrigin = new Point(.5, .5);
         button.Click += TileClicked;
 
         var caption = new StackPanel { Spacing = 2, Margin = new Thickness(3, 4, 3, 0) };
         caption.Children.Add(new TextBlock
         {
             Text = display.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontFamily = new FontFamily("Segoe UI"),
             FontSize = 12, Foreground = ResourceBrush("DisplayCoreTextPrimaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap,
             TextAlignment = TextAlignment.Center
@@ -174,12 +245,23 @@ public sealed class DisplayTopologySurface : Canvas
             caption.Children.Add(badges);
         }
 
-        var container = new Grid { Width = width };
+        var container = new Grid { Width = width, Tag = display.Identity, UseLayoutRounding = true };
+        container.RenderTransformOrigin = new Point(.5, .5);
+        container.RowDefinitions.Add(new() { Height = new GridLength(DisplayNumberAreaHeight) });
         container.RowDefinitions.Add(new() { Height = new GridLength(height) });
         container.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        Grid.SetRow(button, 1);
         container.Children.Add(button);
-        Grid.SetRow(caption, 1);
+        Grid.SetRow(numberBadge, 0);
+        container.Children.Add(numberBadge);
+        Grid.SetRow(caption, 2);
         container.Children.Add(caption);
+        // ButtonBase handles pointer events internally. handledEventsToo is required so a
+        // press originating on the button or any child still reaches the tile drag owner.
+        container.AddHandler(PointerPressedEvent, new PointerEventHandler(TilePointerPressed), true);
+        container.AddHandler(PointerMovedEvent, new PointerEventHandler(TilePointerMoved), true);
+        container.AddHandler(PointerReleasedEvent, new PointerEventHandler(TilePointerReleased), true);
+        container.AddHandler(PointerCanceledEvent, new PointerEventHandler(TilePointerCanceled), true);
 
         AutomationProperties.SetName(button,
             $"{display.Name}, {display.Resolution.Width} by {display.Resolution.Height}, "
@@ -188,7 +270,7 @@ public sealed class DisplayTopologySurface : Canvas
         AutomationProperties.SetHelpText(button, selected
             ? "Selected physical display. Its information is shown below."
             : "Select this physical display to view its information.");
-        return new(display, container, button, screen, caption);
+        return new(display, container, button, screen, caption, numberBadge, number);
     }
 
     private void UpdateDisplay(TileVisual visual, DisplayPresentation display)
@@ -209,6 +291,11 @@ public sealed class DisplayTopologySurface : Canvas
         name.Foreground = ResourceBrush("DisplayCoreTextPrimaryBrush");
         ((TextBlock)visual.Caption.Children[1]).Text =
             $"{display.Resolution.Width} × {display.Resolution.Height} · {FormatRefreshRate(display)}";
+        visual.Number.Text = display.DisplayNumber > 0 ? display.DisplayNumber.ToString() : "•";
+        visual.NumberBadge.Visibility = ShowDisplayNumbers ? Visibility.Visible : Visibility.Collapsed;
+        visual.Number.Foreground = ResourceBrush("DisplayCoreAccentBrush");
+        visual.NumberBadge.Background = ResourceBrush("DisplayCoreAccentSoftBrush");
+        visual.NumberBadge.BorderBrush = ResourceBrush("DisplayCoreAccentBorderBrush");
         // Only metadata changes here; the screen and its decoded image remain attached.
         if (visual.Caption.Children.Count > 2) visual.Caption.Children.RemoveAt(2);
         if (display.IsPrimary || selected)
@@ -220,6 +307,7 @@ public sealed class DisplayTopologySurface : Canvas
             visual.Caption.Children.Add(badges);
         }
         visual.Button.Tag = display.Identity;
+        visual.Container.Tag = display.Identity;
         AutomationProperties.SetName(visual.Button,
             $"{display.Name}, {display.Resolution.Width} by {display.Resolution.Height}, "
             + $"{(display.IsPrimary ? "primary display" : "display")}, position {display.Position.X}, {display.Position.Y}"
@@ -231,13 +319,15 @@ public sealed class DisplayTopologySurface : Canvas
     }
 
     private sealed class TileVisual(DisplayPresentation display, Grid container, Button button,
-        Border screen, StackPanel caption)
+        Border screen, StackPanel caption, Border numberBadge, TextBlock number)
     {
         public DisplayPresentation Display { get; set; } = display;
         public Grid Container { get; } = container;
         public Button Button { get; } = button;
         public Border Screen { get; } = screen;
         public StackPanel Caption { get; } = caption;
+        public Border NumberBadge { get; } = numberBadge;
+        public TextBlock Number { get; } = number;
     }
 
     private static string FormatRefreshRate(DisplayPresentation display) =>
@@ -250,12 +340,16 @@ public sealed class DisplayTopologySurface : Canvas
         BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(8),
         Padding = new Thickness(6, 1, 6, 1),
+        UseLayoutRounding = true,
         Child = new TextBlock
         {
             Text = text,
             FontSize = 10,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = ResourceBrush(accent ? "DisplayCoreAccentBrush" : "DisplayCoreTextSecondaryBrush")
+            FontFamily = new FontFamily("Segoe UI"),
+            Foreground = ResourceBrush(accent ? "DisplayCoreAccentBrush" : "DisplayCoreTextSecondaryBrush"),
+            TextAlignment = TextAlignment.Center,
+            UseLayoutRounding = true
         }
     };
 
@@ -265,6 +359,110 @@ public sealed class DisplayTopologySurface : Canvas
         {
             Render();
             SelectionChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void TilePointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        if (!IsInteractive || _model is null || sender is not FrameworkElement { Tag: DisplayIdentity identity }
+            || !args.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        _model.Select(identity);
+        var point = args.GetCurrentPoint(this).Position;
+        _drag.Begin(identity, _model.Displays.Single(display => display.Identity == identity).Position,
+            point.X, point.Y);
+        _dragUnit = _layoutUnit;
+        _dragVisualLeft = GetLeft((UIElement)sender);
+        _dragVisualTop = GetTop((UIElement)sender);
+        ((UIElement)sender).CapturePointer(args.Pointer);
+        Render();
+        SelectionChanged?.Invoke(this, EventArgs.Empty);
+        args.Handled = true;
+    }
+
+    private void TilePointerMoved(object sender, PointerRoutedEventArgs args)
+    {
+        if (!IsInteractive || _model is null || !_drag.IsActive
+            || sender is not FrameworkElement || !args.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        var point = args.GetCurrentPoint(this).Position;
+        if (!_drag.TryMove(point.X, point.Y, _dragUnit, out var identity, out var translated)) return;
+        var display = _model.Displays.Single(item => item.Identity == identity);
+        var size = DisplayLayoutGeometry.LogicalSize(display.Resolution, display.Orientation);
+        var candidate = new DisplayLayoutRectangle(identity,
+            translated.X, translated.Y, size.Width, size.Height);
+        var others = _model.Displays.Where(item => item.Identity is not null && item.Identity != identity)
+            .Select(item =>
+            {
+                var otherSize = DisplayLayoutGeometry.LogicalSize(item.Resolution, item.Orientation);
+                return new DisplayLayoutRectangle(item.Identity!.Value, item.Position.X, item.Position.Y,
+                    otherSize.Width, otherSize.Height);
+            });
+        var snapped = DisplayLayoutGeometry.Snap(candidate, others,
+            Math.Max(1, (int)Math.Ceiling(7 / _dragUnit)));
+        _model.MovePending(identity, snapped);
+        // Keep the viewport transform fixed while captured so the tile follows the
+        // pointer instead of re-scaling the entire desktop on every movement.
+        SetLeft((UIElement)sender, _dragVisualLeft + (snapped.X - _drag.Origin.X) * _dragUnit);
+        SetTop((UIElement)sender, _dragVisualTop + (snapped.Y - _drag.Origin.Y) * _dragUnit);
+        args.Handled = true;
+    }
+
+    private void TilePointerReleased(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is not FrameworkElement element
+            || !_drag.End(out var identity, out var origin, out var moved)) return;
+        element.ReleasePointerCapture(args.Pointer);
+        if (moved && _model is not null && !_model.CompletePendingMove(identity, origin))
+        {
+            RefreshPendingGeometry(animate: true);
+            InvalidLayoutRejected?.Invoke(this, EventArgs.Empty);
+        }
+        else if (moved)
+        {
+            RefreshPendingGeometry(animate: true);
+        }
+        LayoutChanged?.Invoke(this, EventArgs.Empty);
+        args.Handled = moved;
+    }
+
+    private void TilePointerCanceled(object sender, PointerRoutedEventArgs args)
+    {
+        if (_model is null || !_drag.Cancel(out var identity, out var origin)) return;
+        _model.MovePending(identity, origin);
+        RefreshPendingGeometry();
+        LayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RefreshPendingGeometry(bool animate = false)
+    {
+        var previous = _visuals.ToDictionary(visual => visual,
+            visual => (Left: GetLeft(visual.Container), Top: GetTop(visual.Container)));
+        RefreshLayout();
+        if (!animate || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) return;
+        foreach (var visual in _visuals)
+        {
+            if (!previous.TryGetValue(visual, out var old)) continue;
+            var left = GetLeft(visual.Container);
+            var top = GetTop(visual.Container);
+            if (!double.IsFinite(old.Left) || !double.IsFinite(old.Top)
+                || !double.IsFinite(left) || !double.IsFinite(top)) continue;
+            var transform = new TranslateTransform { X = old.Left - left, Y = old.Top - top };
+            visual.Container.RenderTransform = transform;
+            var storyboard = new Storyboard();
+            foreach (var (property, from) in new[] { ("X", transform.X), ("Y", transform.Y) })
+            {
+                var animation = new DoubleAnimation
+                {
+                    From = from,
+                    To = 0,
+                    Duration = MotionPresentation.PageDuration,
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                    EnableDependentAnimation = true
+                };
+                Storyboard.SetTarget(animation, transform);
+                Storyboard.SetTargetProperty(animation, property);
+                storyboard.Children.Add(animation);
+            }
+            storyboard.Begin();
         }
     }
 

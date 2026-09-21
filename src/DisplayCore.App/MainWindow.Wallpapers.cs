@@ -17,8 +17,6 @@ public sealed partial class MainWindow
     private bool _wallpaperPanelOpen;
     private double _wallpaperTileWidth = 210;
     private readonly WallpaperInteractionState _wallpaperInteraction = new();
-    private readonly HashSet<DisplayIdentity> _selectedWallpaperTargets = [];
-    private bool _wallpaperTargetsInitialized;
     private bool _removingWallpapers;
     private double _wallpaperLayoutWidth = double.NaN;
     private readonly Dictionary<Guid, (WallpaperLibraryEntry Entry, FrameworkElement Card)> _wallpaperCards = [];
@@ -38,17 +36,34 @@ public sealed partial class MainWindow
         var available = Math.Max(1, WallpaperBody.ActualWidth);
         var overlay = ContextPanelPresentation.WallpaperUsesOverlay(available);
         var target = ContextPanelPresentation.WallpaperWidth(available);
+        WallpaperAssignmentPanel.Margin = new Thickness(14, ContextPanelPresentation.TopInset, 0,
+            ContextPanelPresentation.BottomInset(WallpaperBody.ActualHeight));
         WallpaperAssignmentPanel.Visibility = Visibility.Visible;
-        WallpaperAssignmentPanel.HorizontalAlignment = overlay ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
-        WallpaperAssignmentPanel.Width = overlay ? target : double.NaN;
-        Grid.SetColumn(WallpaperAssignmentPanel, overlay ? 0 : 1);
-        Grid.SetColumnSpan(WallpaperAssignmentPanel, overlay ? 2 : 1);
         var startWidth = WallpaperAssignmentColumn.Width.IsAbsolute ? WallpaperAssignmentColumn.Width.Value : 0;
         var endWidth = open && !overlay ? target : 0;
         var transform = WallpaperAssignmentPanel.RenderTransform as TranslateTransform ?? new TranslateTransform();
         WallpaperAssignmentPanel.RenderTransform = transform;
         var useMotion = animate && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
         var duration = open ? MotionPresentation.EnterDuration : MotionPresentation.ExitDuration;
+        if (useMotion && open)
+        {
+            // Pre-measure the cold panel invisibly at its real width without moving the gallery.
+            // Measuring it in the zero-width split column leaves image/layout realization inside
+            // the timed transition and makes the first opening jump toward its final state.
+            WallpaperAssignmentColumn.Width = new GridLength(startWidth);
+            WallpaperAssignmentPanel.HorizontalAlignment = HorizontalAlignment.Right;
+            WallpaperAssignmentPanel.Width = target;
+            Grid.SetColumn(WallpaperAssignmentPanel, 0);
+            Grid.SetColumnSpan(WallpaperAssignmentPanel, 2);
+            WallpaperAssignmentPanel.Opacity = 0;
+            transform.X = 28;
+            await UiMotion.NextFrameAsync();
+            if (_closed || _drawerVersions[WallpaperAssignmentPanel] != version) return;
+        }
+        WallpaperAssignmentPanel.HorizontalAlignment = overlay ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
+        WallpaperAssignmentPanel.Width = overlay ? target : double.NaN;
+        Grid.SetColumn(WallpaperAssignmentPanel, overlay ? 0 : 1);
+        Grid.SetColumnSpan(WallpaperAssignmentPanel, overlay ? 2 : 1);
         var timer = System.Diagnostics.Stopwatch.StartNew();
         do
         {
@@ -139,7 +154,14 @@ public sealed partial class MainWindow
     private FrameworkElement CreateWallpaperCard(WallpaperLibraryEntry entry)
     {
         var selectedForRemoval = _wallpaperInteraction.Removal.Selected.Contains(entry.Item.Id);
-        var content = new Grid { RowSpacing = 7, Margin = new Thickness(2) };
+        // The card button owns the entire tile hit target. Its visual children are display-only,
+        // while the selector remains a separate sibling layered in the top-right corner.
+        var content = new Grid
+        {
+            RowSpacing = 7,
+            Margin = new Thickness(2),
+            IsHitTestVisible = false
+        };
         var cardWidth = WallpaperGalleryLayout.CardWidth(_wallpaperTileWidth);
         var previewHeight = WallpaperGalleryLayout.PreviewHeight(_wallpaperTileWidth);
         content.RowDefinitions.Add(new() { Height = new GridLength(previewHeight) });
@@ -233,7 +255,7 @@ public sealed partial class MainWindow
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources[selectedForRemoval
                 ? "DisplayCoreWallpaperSelectionCheckedButtonStyle"
                 : "DisplayCoreWallpaperSelectionButtonStyle"],
-            Content = selectedForRemoval ? AppIcon("DisplayCoreCheckIconSource", 11) : null
+            Content = selectedForRemoval ? AppIcon("DisplayCoreCheckIconSource", 10) : null
         };
         selector.Click += WallpaperSelectionClicked;
         AutomationProperties.SetName(selector, selectedForRemoval
@@ -257,19 +279,8 @@ public sealed partial class MainWindow
             .OrderByDescending(display => display.IsPrimary)
             .ThenBy(display => display.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        _selectedWallpaperTargets.RemoveWhere(identity =>
-            connected.All(display => display.Identity != identity));
-        if (!_wallpaperTargetsInitialized)
-        {
-            var preferred = connected.FirstOrDefault(display =>
-                    display.Identity == _selectedWallpaperTarget)
-                ?? connected.FirstOrDefault(display => display.Identity == _topology.SelectedIdentity)
-                ?? connected.FirstOrDefault(display => display.IsPrimary)
-                ?? connected.FirstOrDefault();
-            if (preferred?.Identity is { } identity)
-                _selectedWallpaperTargets.Add(identity);
-            _wallpaperTargetsInitialized = true;
-        }
+        _wallpaperInteraction.RetainApplyTargets(
+            connected.Select(display => display.Identity!.Value));
         _updatingWallpaperUi = true;
         WallpaperTargetList.Children.Clear();
         foreach (var display in connected)
@@ -279,7 +290,7 @@ public sealed partial class MainWindow
             {
                 Content = display.Name + (display.IsPrimary ? " (Primary)" : string.Empty),
                 Tag = identity,
-                IsChecked = _selectedWallpaperTargets.Contains(identity)
+                IsChecked = _wallpaperInteraction.ApplyTargets.Contains(identity)
             };
             target.Checked += WallpaperTargetChanged;
             target.Unchecked += WallpaperTargetChanged;
@@ -305,20 +316,30 @@ public sealed partial class MainWindow
         WallpaperInfoFileSize.Text = FormatWallpaperFileSize(fileSize);
         WallpaperInfoImported.Text = entry?.ImportedAt.ToLocalTime().ToString("g") ?? "—";
         ApplyWallpaperButton.IsEnabled = !_applyingWallpaper && entry is not null
-            && available && _selectedWallpaperTargets.Count > 0
-            && _selectedWallpaperTargets.All(target => _lastSnapshot?.Displays.Any(display =>
+            && available && _wallpaperInteraction.ApplyTargets.Count > 0
+            && _wallpaperInteraction.ApplyTargets.All(target => _lastSnapshot?.Displays.Any(display =>
                 display.Identity?.Id == target && WallpaperReconciliationService.IsEligible(display)) == true);
     }
 
     private async void WallpaperSelectedClicked(object sender, RoutedEventArgs args)
     {
         if (sender is not Button { Tag: Guid id }) return;
-        _wallpaperInteraction.SelectTile(id);
-        if (_selectedWallpaperTargets.Count == 0) RenderWallpaperTargets();
+        _wallpaperInteraction.SelectForApply(id);
+        RenderWallpaperTargets();
         UpdateWallpaperCardSelection();
         UpdateWallpaperRemovalPresentation();
         RenderSelectedWallpaper();
-        if (!_wallpaperPanelOpen) await SetWallpaperPanelAsync(true);
+        if (!_wallpaperPanelOpen)
+        {
+            // Do not nest the cold panel entrance inside the page entrance. The first selection
+            // also expands the removal toolbar, so give that layout one frame to settle before
+            // preparing and animating the panel.
+            await _pageTransitionTask;
+            if (_closed || _currentPage != "Wallpapers" || _wallpaperInteraction.ApplySelection != id) return;
+            if (new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+                await UiMotion.NextFrameAsync();
+            if (!_closed && !_wallpaperPanelOpen) await SetWallpaperPanelAsync(true);
+        }
     }
 
     private void WallpaperSelectionClicked(object sender, RoutedEventArgs args)
@@ -509,10 +530,7 @@ public sealed partial class MainWindow
     private void WallpaperTargetChanged(object sender, RoutedEventArgs args)
     {
         if (_updatingWallpaperUi || sender is not CheckBox { Tag: DisplayIdentity id } target) return;
-        if (target.IsChecked == true) _selectedWallpaperTargets.Add(id);
-        else _selectedWallpaperTargets.Remove(id);
-        _selectedWallpaperTarget = _selectedWallpaperTargets.Count > 0
-            ? _selectedWallpaperTargets.First() : null;
+        _wallpaperInteraction.SetApplyTarget(id, target.IsChecked == true);
         RenderSelectedWallpaper();
     }
 
@@ -581,15 +599,17 @@ public sealed partial class MainWindow
 
     private async void ApplyWallpaperClicked(object sender, RoutedEventArgs args)
     {
+        if (!EnsureBackgroundActivity()) return;
         if (_wallpaperApply is null || _wallpaperLibrary is null || _lastSnapshot is null
-            || _wallpaperInteraction.ApplySelection is not { } imageId || _selectedWallpaperTargets.Count == 0) return;
+            || _wallpaperInteraction.ApplySelection is not { } imageId
+            || _wallpaperInteraction.ApplyTargets.Count == 0) return;
         var image = _wallpaperLibrary.Find(imageId);
         if (image is null) return;
         _applyingWallpaper = true;
         RenderSelectedWallpaper();
         try
         {
-            var targets = _selectedWallpaperTargets.ToArray();
+            var targets = _wallpaperInteraction.ApplyTargets.ToArray();
             var result = await _wallpaperApply.ApplyManyAsync(targets, image, _lastSnapshot, _lifetime.Token);
             if (_closed) return;
             var failed = result.Results.Where(item => !item.Succeeded).ToArray();
@@ -603,6 +623,8 @@ public sealed partial class MainWindow
                     : result.SucceededCount > 0 ? "Wallpaper partly applied" : "Couldn't apply wallpaper",
                 message, result.Succeeded ? InfoBarSeverity.Success
                     : result.SucceededCount > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Error);
+            _wallpaperInteraction.CompleteApply(result.Results);
+            RenderWallpaperTargets();
             if (result.SucceededCount > 0) await RefreshAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
@@ -617,6 +639,50 @@ public sealed partial class MainWindow
 
     private async void WallpaperWindowsSettingsClicked(object sender, RoutedEventArgs args) =>
         await ShellActionAsync(WindowsShell.OpenWallpaperSettingsAsync);
+
+    private async void WallpaperWarningActionClicked(object sender, RoutedEventArgs args)
+    {
+        if (sender is not HyperlinkButton { Tag: string action }) return;
+        if (action == "settings")
+        {
+            await ShellActionAsync(WindowsShell.OpenWallpaperSettingsAsync);
+            return;
+        }
+        if (action != "restore") return;
+        if (!EnsureBackgroundActivity() || _wallpaperApply is null || _applyingWallpaper) return;
+        _applyingWallpaper = true;
+        WallpaperWarningActionLink.IsEnabled = false;
+        try
+        {
+            var result = await _wallpaperApply.RestoreSavedAsync(_lifetime.Token);
+            if (_closed) return;
+            var failed = result.Results.Where(item => !item.Succeeded).ToArray();
+            var title = result.Results.Count == 0 ? "No saved wallpapers to restore"
+                : result.Succeeded ? "Saved wallpapers restored"
+                : result.SucceededCount > 0 ? "Wallpapers partly restored" : "Couldn't restore wallpapers";
+            var message = result.Results.Count == 0
+                ? "No connected display has a saved wallpaper assignment."
+                : result.Succeeded
+                    ? $"Restored {result.SucceededCount} saved wallpaper{(result.SucceededCount == 1 ? "" : "s")}."
+                    : result.SucceededCount > 0
+                        ? $"Restored {result.SucceededCount}; {failed.Length} could not be restored. {failed[0].Message}"
+                        : failed.FirstOrDefault()?.Message ?? "Windows couldn't complete that change.";
+            ShowMessage(title, message, result.Succeeded ? InfoBarSeverity.Success
+                : result.SucceededCount > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Error);
+            if (result.SucceededCount > 0) await RefreshAsync();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!_closed) ShowMessage("Couldn't restore wallpapers",
+                "Windows couldn't complete that change.", InfoBarSeverity.Error);
+        }
+        finally
+        {
+            _applyingWallpaper = false;
+            if (!_closed) WallpaperWarningActionLink.IsEnabled = true;
+        }
+    }
 
     private static long? TryGetWallpaperFileSize(string path)
     {

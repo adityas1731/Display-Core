@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Windows.AppLifecycle;
 using Windows.ApplicationModel.Activation;
 using DisplayCore.Application.Background;
+using DisplayCore.Application.Diagnostics;
 using DisplayCore.Application.Appearance;
 using DisplayCore.Application.Presentation;
 using DisplayCore.Application.Displays;
@@ -42,6 +43,8 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     protected override async void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
+        var launchedForWindowsStartup = StartupLaunchDecision.IsWindowsStartup(
+            args.Arguments, Environment.GetCommandLineArgs());
         var current = AppInstance.GetCurrent();
         var registered = AppInstance.FindOrRegisterForKey("DisplayCore.Main");
         if (!registered.IsCurrent)
@@ -54,15 +57,23 @@ public partial class App : Microsoft.UI.Xaml.Application
         _dispatcher = DispatcherQueue.GetForCurrentThread();
         _instance.Activated += OnActivated;
 
-        _logging = DisplayCoreLogging.Create();
+        var diagnosticPreference = new DiagnosticLoggingPreference(
+            new JsonDiagnosticLoggingPreferenceStore(JsonDiagnosticLoggingPreferenceStore.DefaultPath));
+        string? diagnosticPreferenceError = null;
+        try { await diagnosticPreference.LoadAsync(); }
+        catch (DiagnosticLoggingSettingsException exception) { diagnosticPreferenceError = exception.Message; }
+
+        _logging = DisplayCoreLogging.Create(diagnosticPreference.Enabled);
+        var diagnosticSettings = new DiagnosticLoggingSettings(
+            diagnosticPreference, _logging, diagnosticPreferenceError);
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
         var loggerFactory = _logging.Factory;
         _logger = loggerFactory.CreateLogger<App>();
         _logger.LogInformation(
-            "DisplayCore {Version} starting; configuration={Configuration}; OS={OperatingSystem}; processArchitecture={ProcessArchitecture}; appArchitecture={RuntimeIdentifier}; logDirectory={LogDirectory}.",
+            "DIAGNOSTIC SESSION START. DisplayCore={Version}; configuration={Configuration}; OS={OperatingSystem}; processArchitecture={ProcessArchitecture}; appArchitecture={RuntimeIdentifier}. This compact log can be pasted into support or an AI assistant for troubleshooting.",
             Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "unknown", BuildConfiguration,
             Environment.OSVersion.VersionString, RuntimeInformation.ProcessArchitecture,
-            RuntimeInformation.RuntimeIdentifier, _logging.Directory);
+            RuntimeInformation.RuntimeIdentifier);
         if (_logging.InitializationError is { } loggingError)
             _logger.LogWarning("Persistent logging is unavailable; DisplayCore will continue without file logs: {LoggingError}",
                 loggingError);
@@ -103,8 +114,22 @@ public partial class App : Microsoft.UI.Xaml.Application
         var wallpaperProvider = new WallpaperReconciliationService(provider, nativeWallpapers,
             wallpaperAssignments,
             logger: loggerFactory.CreateLogger<WallpaperReconciliationService>());
-        var refreshSource = new WallpaperRefreshSource(changes,
-            logger: loggerFactory.CreateLogger<WallpaperRefreshSource>());
+        IDisplayChangeSource? wallpaperSettingChanges = null;
+        try
+        {
+            wallpaperSettingChanges = new WindowsWallpaperSettingChangeSource(
+                loggerFactory.CreateLogger<WindowsWallpaperSettingChangeSource>());
+        }
+        catch (DisplayDiscoveryException exception)
+        {
+            _logger.LogWarning(exception,
+                "Wallpaper setting notifications are unavailable; manual Refresh remains available.");
+        }
+        var refreshSource = wallpaperSettingChanges is null
+            ? new WallpaperRefreshSource(changes,
+                logger: loggerFactory.CreateLogger<WallpaperRefreshSource>())
+            : new WallpaperRefreshSource(changes, wallpaperSettingChanges,
+                logger: loggerFactory.CreateLogger<WallpaperRefreshSource>());
         refreshSource.ConnectionTransitionStarted += (_, _) => wallpaperProvider.BeginConnectionTransition();
         refreshSource.FinalAttemptStarting += (_, _) => wallpaperProvider.ExposeTransientWarnings();
         var wallpaperImages = new WindowsWallpaperImageCatalog();
@@ -127,18 +152,30 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
         var hotkeys = new HotkeyService(new JsonHotkeyStore(JsonHotkeyStore.DefaultPath), registrar,
             loggerFactory.CreateLogger<HotkeyService>());
+        var profileApplier = new WindowsDisplayProfileApplier(
+            loggerFactory.CreateLogger<WindowsDisplayProfileApplier>());
+        var transitions = new WallpaperProfileTransitionCoordinator(wallpaperProvider, refreshSource);
         var profiles = new DisplayProfileService(wallpaperProvider,
             new JsonDisplayProfileStore(JsonDisplayProfileStore.DefaultPath),
-            new WindowsDisplayProfileApplier(loggerFactory.CreateLogger<WindowsDisplayProfileApplier>()),
-            new WallpaperProfileTransitionCoordinator(wallpaperProvider, refreshSource),
+            profileApplier,
+            transitions,
             logger: loggerFactory.CreateLogger<DisplayProfileService>(), hotkeyDependencies: hotkeys);
         var commands = new ProfileCommandService(profiles, loggerFactory.CreateLogger<ProfileCommandService>());
+        var displayRecovery = new WindowsDisplayRecoveryService(provider, refreshSource,
+            loggerFactory.CreateLogger<WindowsDisplayRecoveryService>());
+        window.ConfigureDisplayRecovery(displayRecovery);
+        window.ConfigureDisplayLayout(new DisplayLayoutService(wallpaperProvider, profileApplier, transitions,
+            loggerFactory.CreateLogger<DisplayLayoutService>()));
         window.StartDiscovery(new DisplayDiscoveryService(wallpaperProvider, refreshSource,
             loggerFactory.CreateLogger<DisplayDiscoveryService>()), profiles, commands, notificationWarning);
 
         ITrayIcon tray;
         var trayAvailable = true;
-        try { tray = new WindowsTrayIcon(windowHandle, loggerFactory.CreateLogger<WindowsTrayIcon>()); }
+        try
+        {
+            tray = new WindowsTrayIcon(windowHandle, DisplayCoreIconAssets.IconPath,
+                loggerFactory.CreateLogger<WindowsTrayIcon>());
+        }
         catch (Exception exception)
         {
             trayAvailable = false;
@@ -146,6 +183,8 @@ public partial class App : Microsoft.UI.Xaml.Application
             _logger.LogError(exception, "Notification-area initialization failed.");
         }
         var startup = new WindowsStartupRegistration(loggerFactory.CreateLogger<WindowsStartupRegistration>());
+        var startMinimizedPreference = new StartMinimizedPreference(
+            new JsonStartMinimizedPreferenceStore(JsonStartMinimizedPreferenceStore.DefaultPath));
         var dispatcher = new WinUiDispatcher(_dispatcher);
 
         _lifetime = new(window, ShutdownServices, Exit,
@@ -155,7 +194,8 @@ public partial class App : Microsoft.UI.Xaml.Application
             : false);
         window.ReallyClosed += (_, _) => { if (_lifetime is { IsExiting: false }) _lifetime.Exit(); };
         _background = new(profiles, commands, tray, startup, hotkeys, dispatcher, window,
-            _lifetime.Exit, loggerFactory.CreateLogger<BackgroundUtilityController>());
+            _lifetime.Exit, loggerFactory.CreateLogger<BackgroundUtilityController>(), startMinimizedPreference,
+            displayRecovery);
         window.ProfilesChanged += (_, _) => _ = _background.ProfilesChangedAsync();
         try { await _background.InitializeAsync(); }
         catch (Exception exception)
@@ -164,8 +204,9 @@ public partial class App : Microsoft.UI.Xaml.Application
             trayAvailable = false;
         }
         window.ConfigureBackground(_background);
-        window.ConfigureInterface(aliases, hotkeys, wallpaperImages, _logging.InitializationError is null);
-        _lifetime.Start(trayAvailable && IsBackground(args.Arguments));
+        window.ConfigureInterface(aliases, hotkeys, wallpaperImages, diagnosticSettings);
+        _lifetime.Start(StartupLaunchDecision.ShouldStartInBackground(
+            launchedForWindowsStartup, _background.StartMinimized, trayAvailable));
     }
 
     private static string BuildConfiguration
@@ -188,12 +229,12 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private void OnActivated(object? sender, AppActivationArguments args)
     {
-        var background = args.Data is ILaunchActivatedEventArgs launch && IsBackground(launch.Arguments);
+        var launchedForWindowsStartup = args.Data is ILaunchActivatedEventArgs launch &&
+            StartupLaunchDecision.IsWindowsStartup(launch.Arguments);
+        var background = StartupLaunchDecision.ShouldStartInBackground(
+            launchedForWindowsStartup, _background?.StartMinimized ?? true, trayAvailable: true);
         _dispatcher?.TryEnqueue(() => _lifetime?.HandleSecondActivation(background));
     }
-
-    private static bool IsBackground(string? arguments) => arguments?.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-        .Any(argument => string.Equals(argument.Trim('"'), "--background", StringComparison.OrdinalIgnoreCase)) == true;
 
     private void ShutdownServices()
     {
@@ -231,6 +272,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         public event EventHandler? OpenRequested { add { } remove { } }
         public event EventHandler? ExitRequested { add { } remove { } }
         public event EventHandler? StartupToggleRequested { add { } remove { } }
+        public event EventHandler? RestoreDisplaysRequested { add { } remove { } }
         public event EventHandler<TrayProfileEventArgs>? ProfileRequested { add { } remove { } }
         public void Update(TrayState state) { }
         public void ShowNotification(string title, string message, UserNotificationSeverity severity) { }

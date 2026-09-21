@@ -164,24 +164,88 @@ public sealed class WallpaperLibraryTests
     }
 
     [TestMethod]
-    public void Wallpaper_tile_selects_for_apply_and_checks_the_removal_selector()
+    public void Wallpaper_tile_selects_only_for_apply_and_does_not_change_removal_selection()
     {
         var first = Guid.NewGuid();
         var second = Guid.NewGuid();
+        var removal = Guid.NewGuid();
         var state = new WallpaperInteractionState();
+        state.Removal.Select([removal]);
 
-        state.SelectTile(first);
+        state.SelectForApply(first);
         Assert.AreEqual(first, state.ApplySelection);
-        CollectionAssert.AreEqual(new[] { first }, state.Removal.Selected.ToArray());
+        CollectionAssert.AreEqual(new[] { removal }, state.Removal.Selected.ToArray());
         Assert.IsTrue(state.Removal.IsActive);
 
-        state.SelectTile(second);
+        state.SelectForApply(second);
         Assert.AreEqual(second, state.ApplySelection);
-        CollectionAssert.AreEquivalent(new[] { first, second }, state.Removal.Selected.ToArray());
+        CollectionAssert.AreEqual(new[] { removal }, state.Removal.Selected.ToArray());
 
-        state.SelectTile(first);
+        state.SelectForApply(first);
         Assert.AreEqual(first, state.ApplySelection);
-        CollectionAssert.AreEquivalent(new[] { first, second }, state.Removal.Selected.ToArray());
+        CollectionAssert.AreEqual(new[] { removal }, state.Removal.Selected.ToArray());
+    }
+
+    [TestMethod]
+    public void Selecting_a_different_wallpaper_clears_transient_display_targets()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var laptop = DisplayIdentity.Create();
+        var state = new WallpaperInteractionState();
+        state.SelectForApply(first);
+        state.SetApplyTarget(laptop, true);
+
+        state.SelectForApply(second);
+
+        Assert.AreEqual(second, state.ApplySelection);
+        Assert.AreEqual(0, state.ApplyTargets.Count);
+    }
+
+    [TestMethod]
+    public void Successful_apply_clears_succeeded_targets_while_failures_remain_for_retry()
+    {
+        var laptop = DisplayIdentity.Create();
+        var external = DisplayIdentity.Create();
+        var state = new WallpaperInteractionState();
+        state.SelectForApply(Guid.NewGuid());
+        state.SetApplyTarget(laptop, true);
+        state.SetApplyTarget(external, true);
+
+        state.CompleteApply([
+            new(laptop, true, "Applied"),
+            new(external, false, "Retry")]);
+
+        CollectionAssert.AreEqual(new[] { external }, state.ApplyTargets.ToArray());
+    }
+
+    [TestMethod]
+    public void Clearing_or_closing_apply_operation_clears_wallpaper_and_targets()
+    {
+        var state = new WallpaperInteractionState();
+        state.SelectForApply(Guid.NewGuid());
+        state.SetApplyTarget(DisplayIdentity.Create(), true);
+
+        state.ClearApply();
+
+        Assert.IsNull(state.ApplySelection);
+        Assert.AreEqual(0, state.ApplyTargets.Count);
+    }
+
+    [TestMethod]
+    public void Intentional_multi_display_selection_is_retained_until_apply_completes()
+    {
+        var first = DisplayIdentity.Create();
+        var second = DisplayIdentity.Create();
+        var state = new WallpaperInteractionState();
+        state.SelectForApply(Guid.NewGuid());
+        state.SetApplyTarget(first, true);
+        state.SetApplyTarget(second, true);
+
+        CollectionAssert.AreEquivalent(new[] { first, second }, state.ApplyTargets.ToArray());
+
+        state.CompleteApply([new(first, true, "Applied"), new(second, true, "Applied")]);
+        Assert.AreEqual(0, state.ApplyTargets.Count);
     }
 
     [TestMethod]
@@ -292,6 +356,7 @@ public sealed class WallpaperLibraryTests
         Assert.AreEqual(image.Path, assignments.Items.Single().Path);
         Assert.AreEqual(DisplayId, assignments.Items.Single().DisplayId);
         Assert.AreEqual(1, convergence.Begins);
+        Assert.AreEqual(1, provider.ExplicitWrites);
     }
 
     [TestMethod]
@@ -392,6 +457,30 @@ public sealed class WallpaperLibraryTests
     }
 
     [TestMethod]
+    public async Task Spotlight_apply_failure_explains_how_to_enable_picture_mode()
+    {
+        var image = Image(@"C:\Images\selected.jpg");
+        var files = new FakeCatalog();
+        files.Add(image.Path, image.Width, image.Height);
+        var snapshot = Snapshot(Entry(DisplayId));
+        var provider = new FakeWallpaperProvider([])
+        {
+            ApplyFailure = new WallpaperModeException(WallpaperDesktopState.Spotlight,
+                "Windows Spotlight is managing the background.")
+        };
+        var assignments = new FakeAssignmentStore([]);
+        var service = new WallpaperApplyService(new FakeDisplays(snapshot), provider, assignments, files);
+
+        var result = await service.ApplyAsync(DisplayId, image, snapshot);
+
+        Assert.IsFalse(result.Succeeded);
+        StringAssert.Contains(result.Message, "Windows Spotlight");
+        StringAssert.Contains(result.Message, "Background settings");
+        StringAssert.Contains(result.Message, "Picture");
+        Assert.AreEqual(0, assignments.Saves);
+    }
+
+    [TestMethod]
     public async Task Multi_display_apply_verifies_every_target_and_reports_partial_failure()
     {
         var secondId = DisplayIdentity.Create();
@@ -413,6 +502,93 @@ public sealed class WallpaperLibraryTests
         Assert.IsFalse(result.Results.Single(item => item.DisplayId == secondId).Succeeded);
         Assert.AreEqual(2, provider.Writes);
         Assert.AreEqual(DisplayId, assignments.Items.Single().DisplayId);
+    }
+
+    [TestMethod]
+    public async Task Explicit_restore_reapplies_each_distinct_saved_wallpaper_and_marks_it_restored()
+    {
+        var secondId = DisplayIdentity.Create();
+        var thirdId = DisplayIdentity.Create();
+        var snapshot = Snapshot(Entry(DisplayId, 1), Entry(secondId, 2), Entry(thirdId, 3));
+        var now = DateTimeOffset.Parse("2026-09-20T10:00:00Z");
+        var saved = new[]
+        {
+            new WallpaperAssignment(DisplayId, @"C:\Images\first.jpg", now, now, null),
+            new WallpaperAssignment(secondId, @"C:\Images\second.jpg", now, now, null),
+            new WallpaperAssignment(thirdId, @"C:\Images\third.jpg", now, now, null)
+        };
+        var files = new FakeCatalog();
+        foreach (var assignment in saved) files.Add(assignment.Path!, 1920, 1080);
+        var provider = new FakeWallpaperProvider([]) { ConfirmRequestedPath = true };
+        var assignments = new FakeAssignmentStore([]) { Items = saved };
+        var convergence = new FakeConvergence();
+        var service = new WallpaperApplyService(new FakeDisplays(snapshot), provider, assignments,
+            files, convergence);
+
+        var result = await service.RestoreSavedAsync();
+
+        Assert.IsTrue(result.Succeeded);
+        Assert.AreEqual(3, result.SucceededCount);
+        Assert.AreEqual(3, provider.Applications.Count);
+        foreach (var assignment in saved)
+            Assert.IsTrue(provider.Applications.Any(application => application.Path == assignment.Path));
+        Assert.IsTrue(assignments.Items.All(item => item.LastRestored is not null));
+        CollectionAssert.AreEquivalent(saved.Select(item => item.Path).ToArray(),
+            assignments.Items.Select(item => item.Path).ToArray());
+        Assert.AreEqual(1, convergence.Begins);
+    }
+
+    [TestMethod]
+    public async Task Explicit_restore_preserves_disconnected_assignment_without_writing_to_it()
+    {
+        var disconnectedId = DisplayIdentity.Create();
+        var snapshot = Snapshot(Entry(DisplayId, 1));
+        var now = DateTimeOffset.Parse("2026-09-20T10:00:00Z");
+        var saved = new[]
+        {
+            new WallpaperAssignment(DisplayId, @"C:\Images\connected.jpg", now, now, null),
+            new WallpaperAssignment(disconnectedId, @"C:\Images\disconnected.jpg", now, now, null)
+        };
+        var files = new FakeCatalog();
+        foreach (var assignment in saved) files.Add(assignment.Path!, 1920, 1080);
+        var provider = new FakeWallpaperProvider([]) { ConfirmRequestedPath = true };
+        var assignments = new FakeAssignmentStore([]) { Items = saved };
+        var service = new WallpaperApplyService(new FakeDisplays(snapshot), provider, assignments, files);
+
+        var result = await service.RestoreSavedAsync();
+
+        Assert.AreEqual(1, result.Results.Count);
+        Assert.AreEqual(1, provider.Applications.Count);
+        Assert.AreEqual(@"C:\Images\connected.jpg", provider.Applications.Single().Path);
+        Assert.AreEqual(2, assignments.Items.Length);
+        Assert.IsNull(assignments.Items.Single(item => item.DisplayId == disconnectedId).LastRestored);
+    }
+
+    [TestMethod]
+    public async Task Explicit_restore_in_spotlight_fails_without_changing_saved_assignments()
+    {
+        var snapshot = Snapshot(Entry(DisplayId));
+        var now = DateTimeOffset.Parse("2026-09-20T10:00:00Z");
+        var saved = new WallpaperAssignment(DisplayId, @"C:\Images\saved.jpg", now, now, null);
+        var files = new FakeCatalog();
+        files.Add(saved.Path!, 1920, 1080);
+        var provider = new FakeWallpaperProvider([])
+        {
+            ApplyFailure = new WallpaperModeException(WallpaperDesktopState.Spotlight,
+                "Windows Spotlight is managing the background.")
+        };
+        var assignments = new FakeAssignmentStore([]) { Items = [saved] };
+        var convergence = new FakeConvergence();
+        var service = new WallpaperApplyService(new FakeDisplays(snapshot), provider, assignments,
+            files, convergence);
+
+        var result = await service.RestoreSavedAsync();
+
+        Assert.IsFalse(result.Succeeded);
+        StringAssert.Contains(result.Results.Single().Message, "Windows Spotlight");
+        Assert.AreEqual(0, assignments.Saves);
+        Assert.AreEqual(saved, assignments.Items.Single());
+        Assert.AreEqual(0, convergence.Begins);
     }
 
     [TestMethod]
@@ -480,16 +656,27 @@ public sealed class WallpaperLibraryTests
         public string? RequestedPath;
         public int EnumerationId;
         public int Writes;
+        public int ExplicitWrites;
         public bool TransientApplyFailure;
+        public WallpaperException? ApplyFailure;
+        public List<(int EnumerationId, string Path)> Applications { get; } = [];
         public HashSet<int> FailEnumerationIds { get; } = [];
         public bool FileExists(string path) => true;
-        public Task ApplyAsync(DisplayEntry display, string path, CancellationToken cancellationToken = default)
+        private Task ApplyCoreAsync(DisplayEntry display, string path, CancellationToken cancellationToken)
         {
             Writes++; EnumerationId = display.Display.EnumerationId; RequestedPath = path;
+            Applications.Add((EnumerationId, path));
             events.Add("apply:" + EnumerationId);
+            if (ApplyFailure is not null) throw ApplyFailure;
             if (TransientApplyFailure || FailEnumerationIds.Contains(EnumerationId))
                 throw new WallpaperTransientException("Wallpaper monitor mapping is temporarily unavailable.");
             return Task.CompletedTask;
+        }
+        public Task ApplyExplicitAsync(DisplayEntry display, string path,
+            CancellationToken cancellationToken = default)
+        {
+            ExplicitWrites++;
+            return ApplyCoreAsync(display, path, cancellationToken);
         }
         public Task<WallpaperInspection> InspectAsync(IReadOnlyList<DisplayEntry> displays,
             CancellationToken cancellationToken = default)

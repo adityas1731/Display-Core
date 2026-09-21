@@ -65,6 +65,6 @@ public sealed partial class MainWindow
                 out var targetOffset))
             return;
 
-        DashboardProfileScroll.ChangeView(null, targetOffset, null, disableAnimation: true);
+        DashboardProfileScroll.ChangeView(null, targetOffset, null, disableAnimation: false);
     }
 }

@@ -6,6 +6,7 @@ namespace DisplayCore.Application.Background;
 public interface IBackgroundWindow
 {
     void OpenWallpapers() => ShowAndActivate();
+    void RefreshDisplays() { }
     void ShowAndActivate();
     void Hide();
     void CloseForExit();

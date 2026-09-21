@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $currentDirectory = Join-Path $repoRoot 'artifacts\current'
-$currentExecutable = Join-Path $currentDirectory 'DisplayCore.App.exe'
+$currentExecutable = Join-Path $currentDirectory 'DisplayCore.exe'
 
 if (-not (Test-Path -LiteralPath $currentExecutable -PathType Leaf)) {
     Write-Host 'No validated DisplayCore build is available yet.' -ForegroundColor Yellow

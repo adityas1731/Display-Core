@@ -10,6 +10,14 @@ namespace DisplayCore.Platform.Windows.Tests;
 [TestClass]
 public sealed class InterfaceWorkflowTests
 {
+    [TestMethod]
+    public void Hotkey_capture_uses_distinct_shared_theme_styles_for_idle_and_recording_states()
+    {
+        Assert.AreEqual("DisplayCoreHotkeyCaptureButtonStyle", HotkeyCapturePresentation.Style(false));
+        Assert.AreEqual("DisplayCoreHotkeyCaptureArmedButtonStyle", HotkeyCapturePresentation.Style(true));
+        Assert.AreNotEqual(HotkeyCapturePresentation.Style(false), HotkeyCapturePresentation.Style(true));
+    }
+
     private static DisplayEntry Entry(DisplayIdentity id, int number, bool primary = false) => new(new(number,
         "Detected monitor", "route", true, primary, new(1920, 1080), new(60, 1), new(number * 1920, 0),
         DisplayOrientation.Landscape, DisplayConnection.DisplayPort, null, null), [])
@@ -48,6 +56,59 @@ public sealed class InterfaceWorkflowTests
         }
         finally { if (Directory.Exists(Path.GetDirectoryName(path))) Directory.Delete(Path.GetDirectoryName(path)!, true); }
     }
+
+    [TestMethod]
+    public async Task Display_badge_number_is_persistent_and_independent_of_the_windows_number()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "DisplayCore-number-alias-" + Guid.NewGuid(), "aliases.json");
+        try
+        {
+            var id = DisplayIdentity.Create();
+            var aliases = new DisplayAliases(new JsonDisplayAliasStore(path));
+            Assert.AreEqual(29, aliases.ResolveNumber(id, 29));
+
+            await aliases.SetNumberAsync(id, 3);
+            var reloaded = new DisplayAliases(new JsonDisplayAliasStore(path));
+            await reloaded.LoadAsync();
+            var vm = new DisplayTopologyViewModel();
+            vm.Update(new(DateTimeOffset.UtcNow, [Entry(id, 29)], []), reloaded);
+
+            Assert.AreEqual(3, vm.Displays.Single().DisplayNumber);
+            Assert.AreEqual("Detected monitor", vm.Displays.Single().Name);
+            await reloaded.SetAsync(id, "Laptop");
+            Assert.AreEqual(3, reloaded.ResolveNumber(id, 29));
+            await reloaded.SetNumberAsync(id, null);
+            Assert.AreEqual(29, reloaded.ResolveNumber(id, 29));
+            Assert.AreEqual("Laptop", reloaded.Resolve(id, "Detected monitor"));
+        }
+        finally { if (Directory.Exists(Path.GetDirectoryName(path))) Directory.Delete(Path.GetDirectoryName(path)!, true); }
+    }
+
+    [TestMethod]
+    public async Task Legacy_display_name_schema_remains_readable()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "DisplayCore-legacy-alias-" + Guid.NewGuid());
+        var path = Path.Combine(directory, "aliases.json");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var id = DisplayIdentity.Create();
+            await File.WriteAllTextAsync(path,
+                $$"""{"SchemaVersion":1,"Aliases":[{"DisplayId":{"Value":"{{id.Value}}"},"Name":"Legacy"}]}""");
+            var aliases = new DisplayAliases(new JsonDisplayAliasStore(path));
+
+            await aliases.LoadAsync();
+
+            Assert.AreEqual("Legacy", aliases.Resolve(id, "Detected monitor"));
+            Assert.AreEqual(7, aliases.ResolveNumber(id, 7));
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    [DataTestMethod]
+    [DataRow(0)][DataRow(-1)][DataRow(100)]
+    public void Invalid_display_badge_number_is_rejected(int number) =>
+        Assert.ThrowsException<DisplayAliasException>(() => DisplayAliases.ValidateNumber(number));
     [DataTestMethod]
     [DataRow("")][DataRow("   ")][DataRow("Name\n")][DataRow("Bad\tname")]
     public void Invalid_alias_is_rejected(string name) =>
@@ -71,6 +132,14 @@ public sealed class InterfaceWorkflowTests
         clock.Seconds = 119 * 60; Assert.AreEqual("Updated 1 hour ago", state.Text);
         clock.Seconds = 120 * 60; Assert.AreEqual("Updated 2 hours ago", state.Text);
     }
+
+    [DataTestMethod]
+    [DataRow(0, "Check the monitor's power, cable, and input, then open Windows Display Settings.")]
+    [DataRow(1, "1 display found")]
+    [DataRow(3, "3 displays found")]
+    public void Display_troubleshooting_refresh_result_is_clear_for_every_outcome(
+        int displayCount, string expected) =>
+        Assert.AreEqual(expected, DisplayTroubleshootingPresentation.RefreshResult(displayCount));
 
     [TestMethod]
     public void Automatic_presentation_update_resets_visible_recency_without_changing_manual_timestamp()
@@ -354,6 +423,15 @@ public sealed class InterfaceWorkflowTests
         Assert.AreEqual(expected, ContextPanelPresentation.WallpaperWidth(width), .001);
 
     [DataTestMethod]
+    [DataRow(0d, 20d)]
+    [DataRow(500d, 20d)]
+    [DataRow(700d, 56d)]
+    [DataRow(900d, 84d)]
+    public void Context_panel_bottom_inset_preserves_space_without_crushing_short_windows(
+        double height, double expected) =>
+        Assert.AreEqual(expected, ContextPanelPresentation.BottomInset(height), .001);
+
+    [DataTestMethod]
     [DataRow(700d, 3)]
     [DataRow(900d, 4)]
     [DataRow(1050d, 4)]
@@ -409,8 +487,8 @@ public sealed class InterfaceWorkflowTests
     [TestMethod]
     public void Wallpaper_removal_selector_is_a_compact_rounded_square()
     {
-        Assert.AreEqual(20, WallpaperSelectionPresentation.SelectorSize);
-        Assert.AreEqual(5, WallpaperSelectionPresentation.SelectorCornerRadius);
+        Assert.AreEqual(18, WallpaperSelectionPresentation.SelectorSize);
+        Assert.AreEqual(4.5, WallpaperSelectionPresentation.SelectorCornerRadius);
         Assert.AreEqual(9, WallpaperSelectionPresentation.SelectorInset);
     }
     [TestMethod]

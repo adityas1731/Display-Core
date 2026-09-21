@@ -25,5 +25,29 @@ internal interface IDesktopWallpaper
     [PreserveSig] int GetStatus(out uint state);
     [PreserveSig] int Enable([MarshalAs(UnmanagedType.Bool)] bool enable);
 }
+
+internal interface IDesktopWallpaperApi
+{
+    int SetWallpaper(string monitorId, string wallpaper);
+    int GetWallpaper(string monitorId, out nint wallpaper);
+    int GetMonitorDevicePathAt(uint index, out nint monitorId);
+    int GetMonitorDevicePathCount(out uint count);
+    int GetMonitorRECT(string monitorId, out WallpaperRect rectangle);
+    int GetBackgroundColor(out uint color);
+    int GetPosition(out WallpaperPosition position);
+    int GetStatus(out uint state);
+}
+
+internal sealed class DesktopWallpaperApi(IDesktopWallpaper native) : IDesktopWallpaperApi
+{
+    public int SetWallpaper(string monitorId, string wallpaper) => native.SetWallpaper(monitorId, wallpaper);
+    public int GetWallpaper(string monitorId, out nint wallpaper) => native.GetWallpaper(monitorId, out wallpaper);
+    public int GetMonitorDevicePathAt(uint index, out nint monitorId) => native.GetMonitorDevicePathAt(index, out monitorId);
+    public int GetMonitorDevicePathCount(out uint count) => native.GetMonitorDevicePathCount(out count);
+    public int GetMonitorRECT(string monitorId, out WallpaperRect rectangle) => native.GetMonitorRECT(monitorId, out rectangle);
+    public int GetBackgroundColor(out uint color) => native.GetBackgroundColor(out color);
+    public int GetPosition(out WallpaperPosition position) => native.GetPosition(out position);
+    public int GetStatus(out uint state) => native.GetStatus(out state);
+}
 [StructLayout(LayoutKind.Sequential)]
 internal struct WallpaperRect { public int Left, Top, Right, Bottom; }

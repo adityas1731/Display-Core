@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <AssemblyName>DisplayCore</AssemblyName>
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -11,6 +12,7 @@
     <UseWinUI>true</UseWinUI>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <ApplicationIcon>Assets\Icon\displaycore.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
@@ -28,6 +30,23 @@
   <ItemGroup>
     <Content Include="Assets\Fonts\Geist-Variable.ttf" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Fonts\OFL.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Icon\*.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Icon\displaycore.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- Unpackaged dotnet publish must carry the compiled WinUI pages and resource index. -->
+  <Target Name="PublishDisplayCoreXamlResources" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <_DisplayCorePublishedXbf Include="$(TargetDir)**\*.xbf" />
+      <ResolvedFileToPublish Include="@(_DisplayCorePublishedXbf)">
+        <RelativePath>%(_DisplayCorePublishedXbf.RecursiveDir)%(_DisplayCorePublishedXbf.Filename)%(_DisplayCorePublishedXbf.Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+      <ResolvedFileToPublish Include="$(TargetDir)$(TargetName).pri" Condition="Exists('$(TargetDir)$(TargetName).pri')">
+        <RelativePath>$(TargetName).pri</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
 
 </Project>

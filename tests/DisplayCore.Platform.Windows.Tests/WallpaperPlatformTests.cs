@@ -151,4 +151,90 @@ public sealed class WallpaperPlatformTests
         using var token = new CancellationTokenSource(); token.Cancel();
         try { await WallpaperSta.RunAsync(() => true, token.Token); Assert.Fail("Expected cancellation"); } catch (OperationCanceledException) { }
     }
+
+    [TestMethod]
+    public async Task Wallpaper_folder_search_honors_cancellation_before_enumeration()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var enumerationStarted = false;
+        var catalog = new WindowsWallpaperImageCatalog((_, _) =>
+        {
+            enumerationStarted = true;
+            return [];
+        });
+
+        try
+        {
+            await catalog.FindInFolderAsync(_directory, cancellation.Token);
+            Assert.Fail("Expected cancellation.");
+        }
+        catch (OperationCanceledException) { }
+
+        Assert.IsFalse(enumerationStarted);
+    }
+
+    [TestMethod]
+    public async Task Wallpaper_folder_search_honors_cancellation_during_enumeration()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var entriesVisited = 0;
+        IEnumerable<string> Enumerate(string _, EnumerationOptions __)
+        {
+            entriesVisited++;
+            yield return Path.Combine(_directory, "first.jpg");
+            cancellation.Cancel();
+            entriesVisited++;
+            yield return Path.Combine(_directory, "second.jpg");
+            entriesVisited++;
+            yield return Path.Combine(_directory, "third.jpg");
+        }
+        var catalog = new WindowsWallpaperImageCatalog(Enumerate);
+
+        try
+        {
+            await catalog.FindInFolderAsync(_directory, cancellation.Token);
+            Assert.Fail("Expected cancellation.");
+        }
+        catch (OperationCanceledException) { }
+
+        Assert.AreEqual(2, entriesVisited);
+    }
+
+    [TestMethod]
+    public async Task Wallpaper_folder_search_preserves_filtering_and_case_insensitive_ordering()
+    {
+        var nested = Directory.CreateDirectory(Path.Combine(_directory, "nested")).FullName;
+        var expected = new[]
+        {
+            Path.Combine(_directory, "alpha.PNG"),
+            Path.Combine(nested, "Bravo.jpeg"),
+            Path.Combine(_directory, "zulu.jpg")
+        };
+        foreach (var path in expected) await File.WriteAllTextAsync(path, "test");
+        await File.WriteAllTextAsync(Path.Combine(_directory, "ignored.txt"), "test");
+
+        var actual = await new WindowsWallpaperImageCatalog().FindInFolderAsync(_directory);
+
+        CollectionAssert.AreEqual(expected, actual.ToArray());
+    }
+
+    [TestMethod]
+    public async Task Wallpaper_folder_search_retains_inaccessible_and_reparse_point_handling()
+    {
+        EnumerationOptions? captured = null;
+        var catalog = new WindowsWallpaperImageCatalog((_, options) =>
+        {
+            captured = options;
+            return [];
+        });
+
+        var result = await catalog.FindInFolderAsync(_directory);
+
+        Assert.AreEqual(0, result.Count);
+        Assert.IsNotNull(captured);
+        Assert.IsTrue(captured.RecurseSubdirectories);
+        Assert.IsTrue(captured.IgnoreInaccessible);
+        Assert.AreEqual(FileAttributes.ReparsePoint, captured.AttributesToSkip);
+    }
 }

@@ -25,9 +25,8 @@ public sealed class IdentityDisplayProvider(IDisplayProvider native, IDisplayReg
                 var result = _matcher.Reconcile(observations, session.Displays, snapshot.CapturedAt);
                 foreach (var (entry, resolution) in snapshot.Displays.Zip(result.Resolutions))
                 {
-                    if (resolution.Result == IdentityResult.Ambiguous)
-                        _logger.LogWarning("Display identity is ambiguous for {DisplayName}; confidence={Confidence}; candidates={CandidateCount}.",
-                            entry.Display.Name, resolution.Confidence, resolution.Candidates.Count);
+                    if (!IsTrusted(resolution))
+                        LogUntrustedIdentity(entry, resolution);
                     else if (resolution.Id is { } newId && resolution.Result == IdentityResult.New)
                         _logger.LogInformation("New persistent display identity created: display={DisplayName}; displayCoreId={DisplayCoreId}; confidence={Confidence}.",
                             entry.Display.Name, newId, resolution.Confidence);
@@ -78,4 +77,44 @@ public sealed class IdentityDisplayProvider(IDisplayProvider native, IDisplayReg
                 new("Candidate DisplayCore IDs", identity.Candidates.Count == 0 ? "None" : string.Join(", ", identity.Candidates))
             }.Concat(entry.Diagnostics).ToArray()
         };
+
+    private static bool IsTrusted(DisplayIdentityResolution resolution) => resolution is
+        { Id: not null, Result: IdentityResult.New or IdentityResult.Matched,
+            Confidence: IdentityConfidence.Strong or IdentityConfidence.Exact };
+
+    private void LogUntrustedIdentity(DisplayEntry entry, DisplayIdentityResolution resolution)
+    {
+        var evidence = entry.IdentityEvidence;
+        var connection = entry.ConnectionEvidence;
+        var model = Available(evidence.Manufacturer) && Available(evidence.Product) ? "available" : "incomplete";
+        var textSerial = DisplayIdentityEvidence.NormalizeSerial(evidence.SerialNumber) is null ? "missing-or-invalid" : "available";
+        var numericSerial = DisplayIdentityEvidence.NormalizeSerial(evidence.NumericSerial) is null ? "missing-or-invalid" : "available";
+        var deviceInstance = Available(evidence.DeviceInstanceId) ? "available" : "missing";
+        var container = Available(evidence.ContainerId) ? "available" : "missing";
+        var edid = Available(evidence.EdidHash) ? "available" : "missing-or-invalid";
+        var correlation = evidence.MonitorPathCorrelated ? "monitor-path-to-device-resolved"
+            : !Available(connection?.MonitorDevicePath) ? "monitor-path-missing"
+            : "monitor-path-present-device-unresolved";
+        var candidate = textSerial == "available" || numericSerial == "available" ? "physical-serial"
+            : evidence.DeviceInstanceIsUnique && deviceInstance == "available" ? "driver-unique-device-instance"
+            : evidence.IsInternal && evidence.MonitorPathCorrelated && model == "available"
+                && deviceInstance == "available" && container == "available" && edid == "available"
+                && evidence.HardwareIds.Length > 0 ? "internal-panel-composite"
+            : deviceInstance == "available" || container == "available" ? "connection-dependent-device-key"
+            : "insufficient-evidence";
+
+        _logger.LogWarning(
+            "Untrusted display identity: display={DisplayName}; connection={Connection}; sourceAdapter={SourceAdapter}; sourceId={SourceId}; targetAdapter={TargetAdapter}; targetId={TargetId}; connectorInstance={ConnectorInstance}; correlation={Correlation}; evidence=model:{Model},textSerial:{TextSerial},numericSerial:{NumericSerial},deviceInstance:{DeviceInstance},deviceInstanceUnique:{DeviceInstanceUnique},container:{Container},edid:{Edid},hardwareIds:{HardwareIdCount},internal:{Internal}; candidate={Candidate}; result={Result}; confidence={Confidence}; candidateCount={CandidateCount}; rejection={Rejection}.",
+            entry.Display.Name,
+            connection?.Connection.ToString() ?? entry.Display.Connection.ToString(),
+            Value(connection?.SourceAdapterId), connection?.SourceId?.ToString() ?? "missing",
+            Value(connection?.AdapterId), connection?.TargetId?.ToString() ?? "missing",
+            connection?.ConnectorInstance?.ToString() ?? "missing", correlation, model, textSerial, numericSerial,
+            deviceInstance, evidence.DeviceInstanceIsUnique, container, edid, evidence.HardwareIds.Length,
+            evidence.IsInternal, candidate, resolution.Result, resolution.Confidence,
+            resolution.Candidates.Count, resolution.Explanation);
+    }
+
+    private static bool Available(string? value) => !string.IsNullOrWhiteSpace(value);
+    private static string Value(string? value) => Available(value) ? value! : "missing";
 }

@@ -13,6 +13,17 @@ public sealed class DisplayIdentityMatcherTests
             DisplayOrientation.Landscape, DisplayConnection.Hdmi, "ABC", "1234"),
             new() { Manufacturer = "ABC", Product = "1234", SerialNumber = serial, DeviceInstanceId = instance },
             new(DisplayConnection.Hdmi, "path-a", "adapter-path", "luid", "DISPLAY1", 1, 2, 3));
+    private static DisplayObservation InternalPanel(string instance = "panel-device", string container = "machine-container",
+        string edidHash = "EDID-HASH", bool correlated = true) => new(
+        new(7, "Internal panel", "panel-path", true, true, new(2560, 1600), new(60, 1), new(0, 0),
+            DisplayOrientation.Landscape, DisplayConnection.Internal, "LEN", "40A6"),
+        new()
+        {
+            Manufacturer = "LEN", Product = "40A6", DeviceInstanceId = instance, ContainerId = container,
+            EdidHash = edidHash, HardwareIds = ["MONITOR\\LEN40A6"], IsInternal = true,
+            MonitorPathCorrelated = correlated
+        },
+        new(DisplayConnection.Internal, "panel-path", "adapter-path", "luid", "DISPLAY1", 0, 0, 0));
     private DisplayReconciliation First(params DisplayObservation[] observations) => _matcher.Reconcile(observations, [], Now);
 
     [TestMethod]
@@ -188,6 +199,108 @@ public sealed class DisplayIdentityMatcherTests
         var first = First(panel);
         var replaced = panel with { Evidence = panel.Evidence with { DeviceInstanceId = "panel-b" } };
         Assert.IsNull(_matcher.Reconcile([replaced], first.KnownDisplays, Now).Resolutions[0].Id);
+    }
+
+    [TestMethod]
+    public void Correlated_serialless_internal_panel_composite_is_strong_on_first_sighting_and_restart()
+    {
+        var panel = InternalPanel();
+
+        var first = First(panel);
+        var restarted = _matcher.Reconcile([panel], first.KnownDisplays, Now.AddMinutes(1));
+
+        Assert.AreEqual(IdentityConfidence.Strong, first.Resolutions.Single().Confidence);
+        Assert.AreEqual(first.Resolutions.Single().Id, restarted.Resolutions.Single().Id);
+        Assert.AreEqual(IdentityResult.Matched, restarted.Resolutions.Single().Result);
+        Assert.AreEqual(IdentityConfidence.Strong, restarted.Resolutions.Single().Confidence);
+    }
+
+    [TestMethod]
+    public void Existing_probable_internal_panel_is_upgraded_only_after_correlated_composite_matches()
+    {
+        var current = InternalPanel();
+        var id = DisplayIdentity.Create();
+        var legacyEvidence = current.Evidence with { MonitorPathCorrelated = false };
+        var known = new KnownDisplay(id, current.Display.Name, legacyEvidence, IdentityConfidence.Probable,
+            Now.AddDays(-1), Now.AddDays(-1), current.Connection);
+
+        var result = _matcher.Reconcile([current], [known], Now);
+
+        Assert.AreEqual(id, result.Resolutions.Single().Id);
+        Assert.AreEqual(IdentityConfidence.Strong, result.Resolutions.Single().Confidence);
+        Assert.IsTrue(result.KnownDisplays.Single().Evidence.MonitorPathCorrelated);
+    }
+
+    [TestMethod]
+    public void Internal_panel_composite_ignores_reenumerated_route_but_not_changed_hardware_evidence()
+    {
+        var panel = InternalPanel();
+        var first = First(panel);
+        var reenumerated = panel with
+        {
+            Display = panel.Display with { EnumerationId = 99, Position = new(-500, 300) },
+            Connection = panel.Connection! with
+            {
+                MonitorDevicePath = "new-panel-path", AdapterId = "new-target-adapter",
+                SourceName = "DISPLAY9", SourceId = 42, TargetId = 77
+            }
+        };
+        var replacement = panel with { Evidence = panel.Evidence with { DeviceInstanceId = "replacement-device" } };
+
+        Assert.AreEqual(first.Resolutions.Single().Id,
+            _matcher.Reconcile([reenumerated], first.KnownDisplays, Now.AddMinutes(1)).Resolutions.Single().Id);
+        Assert.AreNotEqual(first.Resolutions.Single().Id,
+            _matcher.Reconcile([replacement], first.KnownDisplays, Now.AddMinutes(2)).Resolutions.Single().Id);
+    }
+
+    [TestMethod]
+    public void Ambiguous_internal_candidates_remain_untrusted()
+    {
+        var panel = InternalPanel();
+
+        var result = First(panel, panel);
+
+        Assert.IsTrue(result.Resolutions.All(resolution => resolution is
+            { Id: null, Result: IdentityResult.Ambiguous, Confidence: IdentityConfidence.Ambiguous }));
+        Assert.AreEqual(0, result.KnownDisplays.Count);
+    }
+
+    [DataTestMethod]
+    [DataRow("correlation")]
+    [DataRow("edid")]
+    [DataRow("instance")]
+    [DataRow("container")]
+    [DataRow("hardware")]
+    public void Incomplete_internal_composite_is_not_trusted(string missing)
+    {
+        var panel = InternalPanel();
+        panel = panel with
+        {
+            Evidence = missing switch
+            {
+                "correlation" => panel.Evidence with { MonitorPathCorrelated = false },
+                "edid" => panel.Evidence with { EdidHash = null },
+                "instance" => panel.Evidence with { DeviceInstanceId = null },
+                "container" => panel.Evidence with { ContainerId = null },
+                _ => panel.Evidence with { HardwareIds = [] }
+            }
+        };
+
+        Assert.IsFalse(First(panel).Resolutions.Single().Confidence is IdentityConfidence.Strong or IdentityConfidence.Exact);
+    }
+
+    [TestMethod]
+    public void Serialless_external_monitor_with_same_composite_remains_probable()
+    {
+        var panel = InternalPanel();
+        var external = panel with
+        {
+            Display = panel.Display with { Connection = DisplayConnection.DisplayPort },
+            Evidence = panel.Evidence with { IsInternal = false },
+            Connection = panel.Connection! with { Connection = DisplayConnection.DisplayPort }
+        };
+
+        Assert.AreEqual(IdentityConfidence.Probable, First(external).Resolutions.Single().Confidence);
     }
 
     [TestMethod]

@@ -10,7 +10,7 @@ public sealed class DisplayIdentityMatcher
     {
         var choices = observations.Select(o => known
             .Where(k => !Conflicts(o.Evidence, k.Evidence))
-            .Select(k => Score(o.Evidence, k, observations, known)).Where(c => c.Rank > 0).ToArray()).ToArray();
+            .Select(k => Score(o, k, observations, known)).Where(c => c.Rank > 0).ToArray()).ToArray();
         var best = choices.Select(c => c.Length == 0 ? 0 : c.Max(x => x.Rank)).ToArray();
         var registry = known.ToDictionary(k => k.Id);
         var resolutions = new List<DisplayIdentityResolution>();
@@ -50,19 +50,23 @@ public sealed class DisplayIdentityMatcher
             var id = DisplayIdentity.Create();
             var uniqueSerial = HasSerial(observation.Evidence)
                 && observations.Count(o => SerialMatches(observation.Evidence, o.Evidence)) == 1;
-            var confidenceForNew = uniqueSerial ? IdentityConfidence.Strong
+            var uniqueInternalPanel = HasStableInternalPanelComposite(observation)
+                && observations.Count(o => InternalPanelFingerprintMatches(observation.Evidence, o.Evidence)) == 1;
+            var confidenceForNew = uniqueSerial || uniqueInternalPanel ? IdentityConfidence.Strong
                 : HasDeviceKey(observation.Evidence) ? IdentityConfidence.Probable : IdentityConfidence.Insufficient;
             registry.Add(id, new(id, observation.Display.Name, observation.Evidence, confidenceForNew, now, now, observation.Connection));
             resolutions.Add(new(id, IdentityResult.New, confidenceForNew,
                 "New DisplayCore ID. " + (uniqueSerial ? "Manufacturer/product and serial evidence recorded."
+                    : uniqueInternalPanel ? "Correlated internal-panel model, EDID, device-instance, container and hardware-ID evidence recorded."
                     : "No unique physical serial; future recognition may be connection-dependent or ambiguous."), []));
         }
         return new(resolutions.AsReadOnly(), registry.Values.OrderBy(k => k.Id.Value).ToArray());
     }
 
-    private static Candidate Score(DisplayIdentityEvidence evidence, KnownDisplay known,
+    private static Candidate Score(DisplayObservation observation, KnownDisplay known,
         IReadOnlyList<DisplayObservation> active, IReadOnlyList<KnownDisplay> registry)
     {
+        var evidence = observation.Evidence;
         var previous = known.Evidence;
         if (SerialMatches(evidence, previous)
             && active.Count(o => SerialMatches(evidence, o.Evidence)) == 1
@@ -71,6 +75,11 @@ public sealed class DisplayIdentityMatcher
         if (SameModel(evidence, previous) && evidence.DeviceInstanceIsUnique && previous.DeviceInstanceIsUnique
             && Equal(evidence.DeviceInstanceId, previous.DeviceInstanceId))
             return new(known, 3, "Manufacturer/product and device instance marked unique by the provider; driver-reported persistent identity.");
+        if (HasStableInternalPanelComposite(observation) && InternalPanelFingerprintMatches(evidence, previous)
+            && active.Count(o => InternalPanelFingerprintMatches(evidence, o.Evidence)) == 1
+            && registry.Count(k => InternalPanelFingerprintMatches(evidence, k.Evidence)) == 1)
+            return new(known, 3,
+                "Correlated internal-panel model, EDID, device-instance, container and hardware-ID composite matched; topology identifiers ignored.");
         if (SameModel(evidence, previous) && !evidence.IsInternal && !previous.IsInternal
             && Equal(evidence.ContainerId, previous.ContainerId)
             && active.Count(o => Equal(evidence.ContainerId, o.Evidence.ContainerId)) == 1
@@ -105,6 +114,38 @@ public sealed class DisplayIdentityMatcher
     private static bool HasSerial(DisplayIdentityEvidence e) => Normalize(e.Manufacturer) is not null && Normalize(e.Product) is not null
         && (DisplayIdentityEvidence.NormalizeSerial(e.SerialNumber) is not null || DisplayIdentityEvidence.NormalizeSerial(e.NumericSerial) is not null);
     private static bool HasDeviceKey(DisplayIdentityEvidence e) => Normalize(e.DeviceInstanceId) is not null || Normalize(e.ContainerId) is not null;
+    private static bool HasStableInternalPanelComposite(DisplayObservation observation)
+    {
+        var evidence = observation.Evidence;
+        return evidence.IsInternal && observation.Display.Connection == DisplayConnection.Internal
+            && observation.Connection?.Connection == DisplayConnection.Internal
+            && evidence.MonitorPathCorrelated
+            && Normalize(evidence.Manufacturer) is { } manufacturer
+            && Normalize(evidence.Product) is { } product
+            && Normalize(evidence.EdidHash) is not null
+            && Normalize(evidence.DeviceInstanceId) is not null
+            && Normalize(evidence.ContainerId) is not null
+            && evidence.HardwareIds.Any(id => HardwareIdMatchesModel(id, manufacturer, product));
+    }
+
+    private static bool InternalPanelFingerprintMatches(DisplayIdentityEvidence a, DisplayIdentityEvidence b)
+        => a.IsInternal && b.IsInternal && SameModel(a, b)
+            && Equal(a.EdidHash, b.EdidHash)
+            && Equal(a.DeviceInstanceId, b.DeviceInstanceId)
+            && Equal(a.ContainerId, b.ContainerId)
+            && Normalize(a.Manufacturer) is { } manufacturer
+            && Normalize(a.Product) is { } product
+            && a.HardwareIds.Any(id => HardwareIdMatchesModel(id, manufacturer, product))
+            && b.HardwareIds.Any(id => HardwareIdMatchesModel(id, manufacturer, product));
+
+    private static bool HardwareIdMatchesModel(string? hardwareId, string manufacturer, string product)
+    {
+        var normalized = Normalize(hardwareId);
+        if (normalized is null) return false;
+        var separator = normalized.LastIndexOf('\\');
+        var model = separator >= 0 ? normalized[(separator + 1)..] : normalized;
+        return model == manufacturer + product;
+    }
     private static bool SameModel(DisplayIdentityEvidence a, DisplayIdentityEvidence b) => Equal(a.Manufacturer, b.Manufacturer) && Equal(a.Product, b.Product);
     private static string? Normalize(string? value) => DisplayIdentityEvidence.Normalize(value);
     private static bool Equal(string? a, string? b) => Normalize(a) is { } value && value == Normalize(b);
@@ -122,6 +163,8 @@ public sealed class DisplayIdentityMatcher
         ContainerId = Normalize(current.ContainerId) ?? old.ContainerId,
         EdidHash = current.EdidHash ?? old.EdidHash,
         HardwareIds = current.HardwareIds.Length == 0 ? old.HardwareIds : current.HardwareIds,
-        IsInternal = current.IsInternal || old.IsInternal
+        IsInternal = current.IsInternal || old.IsInternal,
+        MonitorPathCorrelated = current.MonitorPathCorrelated
+            || (old.MonitorPathCorrelated && Equal(current.DeviceInstanceId, old.DeviceInstanceId))
     };
 }

@@ -16,24 +16,61 @@
  <NavigationView x:Name="PrimaryNavigation" Grid.Row="1" FontFamily="{StaticResource DisplayCoreFontFamily}"
   Background="{ThemeResource DisplayCoreNavigationBackgroundBrush}" PaneDisplayMode="Auto"
   CompactPaneLength="52" OpenPaneLength="196" CompactModeThresholdWidth="480" ExpandedModeThresholdWidth="900"
-  IsBackButtonVisible="Collapsed" IsSettingsVisible="False" IsPaneToggleButtonVisible="True" IsPaneOpen="True"
+  IsBackButtonVisible="Collapsed" IsSettingsVisible="False" IsPaneToggleButtonVisible="False" IsPaneOpen="True"
   SelectionChanged="NavigationSelectionChanged" PaneOpening="NavigationPaneOpening" PaneClosing="NavigationPaneClosing">
-  <NavigationView.PaneHeader><TextBlock Text="DisplayCore" Margin="12,8,0,18" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/></NavigationView.PaneHeader>
   <NavigationView.MenuItems>
-   <NavigationViewItem Content="Dashboard" Tag="Dashboard" IsSelected="True"><NavigationViewItem.Icon><PathIcon Data="M8,1.5 L15,7 15,14.5 9.75,14.5 9.75,10 6.25,10 6.25,14.5 1,14.5 1,7 Z M8,3.4 L2.5,7.7 2.5,13 4.75,13 4.75,8.5 11.25,8.5 11.25,13 13.5,13 13.5,7.7 Z"/></NavigationViewItem.Icon></NavigationViewItem>
+   <NavigationViewItem Height="48" MinHeight="48" IsEnabled="False" IsTabStop="False"
+                       SelectsOnInvoked="False" AutomationProperties.AccessibilityView="Raw"/>
+   <NavigationViewItem x:Name="DashboardNavigationItem" Content="Dashboard" Tag="Dashboard" IsSelected="True"><NavigationViewItem.Icon><PathIcon Data="M8,1.5 L15,7 15,14.5 9.75,14.5 9.75,10 6.25,10 6.25,14.5 1,14.5 1,7 Z M8,3.4 L2.5,7.7 2.5,13 4.75,13 4.75,8.5 11.25,8.5 11.25,13 13.5,13 13.5,7.7 Z"/></NavigationViewItem.Icon></NavigationViewItem>
    <NavigationViewItem Content="Displays" Tag="Displays"><NavigationViewItem.Icon><PathIcon Data="M1,2 L15,2 15,12 9,12 9,13 12,13 12,14.5 4,14.5 4,13 7,13 7,12 1,12 Z M2.5,3.5 L2.5,10.5 13.5,10.5 13.5,3.5 Z"/></NavigationViewItem.Icon></NavigationViewItem>
    <NavigationViewItem Content="Profiles" Tag="Profiles">
     <NavigationViewItem.Icon><PathIcon Data="M8,1 L15,4.5 8,8 1,4.5 Z M2.8,7.4 L8,10 13.2,7.4 15,8.3 8,11.8 1,8.3 Z M2.8,11.2 L8,13.8 13.2,11.2 15,12.1 8,15.6 1,12.1 Z"/></NavigationViewItem.Icon>
    </NavigationViewItem>
    <NavigationViewItem Content="Wallpapers" Tag="Wallpapers"><NavigationViewItem.Icon><PathIcon Data="M1,2 L15,2 15,14 1,14 Z M2.5,3.5 L2.5,11.7 5.7,8.5 8,10.8 10.7,7.6 13.5,10.4 13.5,3.5 Z M5,5 A1.25,1.25 0 1 0 5,7.5 A1.25,1.25 0 1 0 5,5 Z"/></NavigationViewItem.Icon></NavigationViewItem>
-   <NavigationViewItem Content="Settings" Tag="Settings"><NavigationViewItem.Icon><PathIcon Data="M1,3 L5,3 5,1.5 7,1.5 7,3 15,3 15,4.5 7,4.5 7,6 5,6 5,4.5 1,4.5 Z M1,7.25 10,7.25 10,5.75 12,5.75 12,7.25 15,7.25 15,8.75 12,8.75 12,10.25 10,10.25 10,8.75 1,8.75 Z M1,11.5 4,11.5 4,10 6,10 6,11.5 15,11.5 15,13 6,13 6,14.5 4,14.5 4,13 1,13 Z"/></NavigationViewItem.Icon></NavigationViewItem>
+   <NavigationViewItem Content="Settings" Tag="Settings"><NavigationViewItem.Icon><SymbolIcon Symbol="Setting"/></NavigationViewItem.Icon></NavigationViewItem>
   </NavigationView.MenuItems>
   <NavigationView.PaneFooter>
-   <StackPanel x:Name="RunningStatus" Orientation="Horizontal" Spacing="7" Margin="16"
-               ToolTipService.ToolTip="Running" AutomationProperties.Name="DisplayCore background utility is running">
-    <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{ThemeResource DisplayCoreRunningStatusBrush}"/>
-    <TextBlock x:Name="RunningStatusText" Text="Running" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+   <Grid>
+   <Border x:Name="RunningStatus" Margin="10,12" Padding="9,5,5,5" CornerRadius="16"
+           HorizontalAlignment="Left"
+           Background="{ThemeResource DisplayCoreSurfaceSecondaryBrush}"
+           BorderBrush="{ThemeResource DisplayCoreBorderBrush}" BorderThickness="1"
+           ToolTipService.ToolTip="Running" AutomationProperties.Name="DisplayCore background utility is running">
+    <Grid ColumnSpacing="7" VerticalAlignment="Center">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Ellipse x:Name="RunningStatusDot" Width="8" Height="8" VerticalAlignment="Center"
+              Fill="{ThemeResource DisplayCoreRunningStatusBrush}"/>
+     <TextBlock x:Name="RunningStatusText" Grid.Column="1" Text="Running"
+                VerticalAlignment="Center" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+     <Border x:Name="BackgroundStatusDivider" Grid.Column="2" Width="1" Height="16" Margin="2,0"
+             VerticalAlignment="Center" Background="{ThemeResource DisplayCoreBorderBrush}"/>
+     <Button x:Name="BackgroundActivityButton" Grid.Column="3" Click="BackgroundActivityClicked"
+             Width="26" Height="26" MinWidth="26" MinHeight="26" Padding="6"
+             VerticalAlignment="Center" Style="{StaticResource DisplayCoreIconActionButtonStyle}"
+             AutomationProperties.Name="Pause background activity" ToolTipService.ToolTip="Pause background activity">
+      <Viewbox Width="11" Height="11"><PathIcon Width="16" Height="16" Data="M3,2 6.25,2 6.25,14 3,14 Z M9.75,2 13,2 13,14 9.75,14 Z"/></Viewbox>
+     </Button>
+    </Grid>
+   </Border>
+   <StackPanel x:Name="CompactBackgroundControls" Margin="0,8,0,12" Spacing="5"
+               HorizontalAlignment="Center" Visibility="Collapsed"
+               ToolTipService.ToolTip="DisplayCore background utility is running">
+    <StackPanel.RenderTransform><TranslateTransform X="13"/></StackPanel.RenderTransform>
+    <Border Width="28" Height="24" CornerRadius="12"
+            Background="{ThemeResource DisplayCoreSurfaceSecondaryBrush}">
+     <Ellipse x:Name="CompactRunningStatusDot" Width="8" Height="8"
+              HorizontalAlignment="Center" VerticalAlignment="Center"
+              Fill="{ThemeResource DisplayCoreRunningStatusBrush}"/>
+    </Border>
+    <Button x:Name="CompactBackgroundActivityButton" Click="BackgroundActivityClicked"
+            Width="28" Height="28" MinWidth="28" MinHeight="28" Padding="7"
+            HorizontalAlignment="Center" Style="{StaticResource DisplayCoreIconActionButtonStyle}"
+            Foreground="{ThemeResource DisplayCoreDangerBrush}"
+            AutomationProperties.Name="Pause background activity" ToolTipService.ToolTip="Pause background activity">
+     <Viewbox Width="11" Height="11"><PathIcon Width="16" Height="16" Data="M3,2 6.25,2 6.25,14 3,14 Z M9.75,2 13,2 13,14 9.75,14 Z"/></Viewbox>
+    </Button>
    </StackPanel>
+   </Grid>
   </NavigationView.PaneFooter>
   <Grid x:Name="ShellContent" Padding="24,12,24,20" RowSpacing="12" Background="{ThemeResource DisplayCoreWindowBackgroundBrush}">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
@@ -106,13 +143,16 @@
        </Button>
       </StackPanel>
     </Grid>
-    <InfoBar x:Name="DisplayWarningBar" Grid.Row="1" IsOpen="False" Severity="Warning"/>
+    <InfoBar x:Name="DisplayWarningBar" Grid.Row="1" IsOpen="False" Severity="Warning">
+     <InfoBar.ActionButton><Button Content="Fix this" Click="DisplayTroubleClicked" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/></InfoBar.ActionButton>
+    </InfoBar>
     <Grid x:Name="DashboardBody" Grid.Row="2" SizeChanged="DashboardBodySizeChanged">
      <Grid.ColumnDefinitions><ColumnDefinition x:Name="DashboardMainColumn" Width="*"/><ColumnDefinition x:Name="DashboardDrawerColumn" Width="0"/></Grid.ColumnDefinitions>
      <Grid x:Name="DashboardMain" RowSpacing="16">
       <Grid.RowDefinitions><RowDefinition Height="3*"/><RowDefinition Height="2*"/></Grid.RowDefinitions>
        <ContentControl x:Name="DashboardTopologyHost" Margin="4,0" Background="Transparent" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" AutomationProperties.Name="Dashboard topology host">
-        <controls:DisplayTopologySurface x:Name="TopologySurface" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" SelectionChanged="TopologySelectionChanged"/>
+        <controls:DisplayTopologySurface x:Name="TopologySurface" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                         ShowDisplayNumbers="False" SelectionChanged="TopologySelectionChanged"/>
        </ContentControl>
       <ScrollViewer x:Name="DashboardDetailsScroll" Grid.Row="1" Style="{StaticResource DisplayCoreScrollViewerStyle}">
        <StackPanel Spacing="8">
@@ -120,13 +160,14 @@
         <TextBlock x:Name="SelectedDisplayName" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/>
         <Grid RowSpacing="7">
          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-         <StackPanel x:Name="DashboardPropertiesLeft" Spacing="7"/><StackPanel x:Name="DashboardPropertiesRight" Grid.Row="1" Spacing="7"/>
+         <StackPanel x:Name="DashboardPropertiesLeft" Spacing="7"/>
+         <StackPanel x:Name="DashboardPropertiesRight" Grid.Row="1" Spacing="7"/>
         </Grid>
        </StackPanel>
       </ScrollViewer>
      </Grid>
      <Border x:Name="DashboardProfileDrawer" Grid.Column="1" Visibility="Collapsed"
-             Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="16" Margin="14,0,0,0"
+             Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="16" Margin="14,14,0,84"
              HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
       <Grid RowSpacing="10">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
@@ -153,16 +194,100 @@
     </Grid>
    <ScrollViewer x:Name="DisplaysPage" Grid.Row="2" Visibility="Collapsed" Style="{StaticResource DisplayCoreScrollViewerStyle}" AutomationProperties.Name="Displays page content">
     <StackPanel Spacing="16">
-     <TextBlock Text="Displays" Style="{StaticResource DisplayCorePageTitleTextStyle}"/>
+     <Grid ColumnSpacing="16">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <StackPanel Spacing="3">
+       <TextBlock Text="Displays" Style="{StaticResource DisplayCorePageTitleTextStyle}"/>
+       <TextBlock Text="Arrange and manage your connected displays."
+                  Style="{StaticResource DisplayCoreBodyTextStyle}" TextWrapping="Wrap"
+                  LineHeight="24" MinHeight="25" Padding="0,0,0,2"/>
+      </StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+       <Button x:Name="RenameDisplayButton" Content="Rename" Click="EditAliasClicked"
+               IsEnabled="False" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/>
+       <Button x:Name="ResetDisplayLayoutButton" Content="Reset" Click="ResetDisplayLayoutClicked"
+               IsEnabled="False" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/>
+       <Button x:Name="ApplyDisplayLayoutButton" Content="Apply layout" Click="ApplyDisplayLayoutClicked"
+               IsEnabled="False" Style="{StaticResource AccentButtonStyle}"/>
+      </StackPanel>
+     </Grid>
+     <InfoBar x:Name="DisplayLayoutNotice" IsOpen="False" IsClosable="True" Severity="Informational"/>
+     <Border Background="{ThemeResource DisplayCoreSurfaceSecondaryBrush}"
+             BorderBrush="{ThemeResource DisplayCoreBorderBrush}" BorderThickness="1"
+             CornerRadius="10" Padding="12,10">
+      <Grid ColumnSpacing="10">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+       <Border Width="28" Height="28" CornerRadius="14"
+               Background="{ThemeResource DisplayCoreAccentSoftBrush}" VerticalAlignment="Center">
+        <Viewbox Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+         <PathIcon Width="24" Height="24" Foreground="{ThemeResource DisplayCoreAccentBrush}"
+                   Data="M10,2 14,2 14,5 17,5 17,9 14,9 14,12 10,12 10,9 7,9 7,5 10,5 Z M3,10 6,10 6,14 9,14 9,17 6,17 6,21 3,21 3,17 0,17 0,14 3,14 Z M18,10 21,10 21,14 24,14 24,17 21,17 21,21 18,21 18,17 15,17 15,14 18,14 Z"/>
+        </Viewbox>
+       </Border>
+       <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+        <TextBlock x:Name="DisplayLayoutHintTitle" Text="Preview your layout"
+                   Style="{StaticResource DisplayCoreBodyStrongTextStyle}" LineHeight="23" MinHeight="24"/>
+        <TextBlock x:Name="DisplayLayoutHint"
+                   Text="Drag a display to a new position. Choose Apply layout when it looks right."
+                   Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"
+                   LineHeight="21" MinHeight="22" Padding="0,0,0,2"/>
+       </StackPanel>
+      </Grid>
+     </Border>
      <controls:DisplayTopologySurface x:Name="DisplaysTopology" MinHeight="280" Margin="4,0"
-                                      FitHeightToTopology="True" SelectionChanged="TopologySelectionChanged"/>
+                                      FitHeightToTopology="True" IsInteractive="True"
+                                      SelectionChanged="TopologySelectionChanged"
+                                      LayoutChanged="DisplayLayoutChanged"
+                                      InvalidLayoutRejected="InvalidDisplayLayoutRejected"/>
      <Border Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="16">
       <StackPanel Spacing="12">
-       <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock x:Name="DetailDisplayName" VerticalAlignment="Center" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/><Button Width="36" Height="36" Click="EditAliasClicked" Style="{StaticResource DisplayCoreIconActionButtonStyle}" AutomationProperties.Name="Rename display" ToolTipService.ToolTip="Rename display"><Viewbox Width="16" Height="16"><PathIcon Width="24" Height="24" Data="M3,17.25 3,21 6.75,21 17.81,9.94 14.06,6.19 Z M20.71,7.04 C21.1,6.65 21.1,6 20.71,5.63 L18.37,3.29 C18,2.9 17.35,2.9 16.96,3.29 L15.12,5.13 18.87,8.88 Z"/></Viewbox></Button></StackPanel>
-       <StackPanel x:Name="AliasEditor" Visibility="Collapsed" Spacing="8">
-        <TextBox x:Name="AliasName" Header="Display name" MaxLength="60"/>
-        <StackPanel Orientation="Horizontal" Spacing="8"><Button Content="Save" Click="SaveAliasClicked"/><Button Content="Cancel" Click="CancelAliasClicked"/><Button Content="Reset name" Click="ResetAliasClicked"/></StackPanel>
-       </StackPanel>
+       <StackPanel.ChildrenTransitions>
+        <TransitionCollection><RepositionThemeTransition/></TransitionCollection>
+       </StackPanel.ChildrenTransitions>
+       <TextBlock x:Name="DetailDisplayName" VerticalAlignment="Center" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/>
+       <Border x:Name="AliasEditor" Visibility="Collapsed"
+               MaxWidth="1240" HorizontalAlignment="Left" Opacity="0"
+               Background="{ThemeResource DisplayCoreSurfaceSecondaryBrush}"
+               BorderBrush="{ThemeResource DisplayCoreBorderBrush}"
+               BorderThickness="1" CornerRadius="12" Padding="14">
+        <Border.RenderTransform><TranslateTransform Y="6"/></Border.RenderTransform>
+        <StackPanel Spacing="12">
+         <Grid ColumnSpacing="10">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <Border Width="30" Height="30" CornerRadius="9"
+                  Background="{ThemeResource DisplayCoreSurfaceBrush}" VerticalAlignment="Top">
+           <Viewbox Width="15" Height="15" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <PathIcon Width="24" Height="24" Foreground="{ThemeResource DisplayCoreTextSecondaryBrush}"
+                      Data="M3,17.25 3,21 6.75,21 17.81,9.94 14.06,6.19 Z M20.71,7.04 C21.1,6.65 21.1,6 20.71,5.63 L18.37,3.29 C18,2.9 17.35,2.9 16.96,3.29 L15.13,5.12 18.88,8.87 Z"/>
+           </Viewbox>
+          </Border>
+          <StackPanel Grid.Column="1" Spacing="1">
+           <TextBlock Text="Customize display" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/>
+           <TextBlock Text="Use a familiar name and number inside DisplayCore."
+                      Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/>
+          </StackPanel>
+         </Grid>
+         <Grid ColumnSpacing="14" RowSpacing="9">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="1.6*"/></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <TextBlock Text="Display Name" VerticalAlignment="Center" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+          <TextBox x:Name="AliasName" Grid.Column="1" MaxLength="60"/>
+          <TextBlock Grid.Row="1" Text="Display Number" VerticalAlignment="Center" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+          <TextBox x:Name="AliasNumber" Grid.Row="1" Grid.Column="1" MaxLength="2" InputScope="Number"/>
+         </Grid>
+         <Grid ColumnSpacing="20" Margin="0,2,0,0">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left">
+           <Button Content="Save changes" Click="SaveAliasClicked" Style="{StaticResource AccentButtonStyle}"/>
+           <Button Content="Cancel" Click="CancelAliasClicked" Style="{StaticResource DisplayCoreCancelButtonStyle}"/>
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
+           <Button Content="Reset Name" Click="ResetAliasClicked" Style="{StaticResource DisplayCoreQuietButtonStyle}"/>
+           <Button Content="Reset Number" Click="ResetAliasNumberClicked" Style="{StaticResource DisplayCoreQuietButtonStyle}"/>
+          </StackPanel>
+         </Grid>
+        </StackPanel>
+       </Border>
         <StackPanel x:Name="DisplayDetails" Spacing="8"/>
         <Button Click="WindowsSettingsClicked" HorizontalAlignment="Right" Style="{StaticResource DisplayCoreQuietButtonStyle}"><StackPanel Orientation="Horizontal" Spacing="7"><TextBlock Text="Open in Windows Settings"/><Viewbox Width="13" Height="13"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel></Button>
       </StackPanel>
@@ -182,13 +307,13 @@
    </ScrollViewer>
    <Grid x:Name="ProfilesPage" Grid.Row="2" Visibility="Collapsed" RowSpacing="14">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Spacing="3"><TextBlock Text="Profiles" Style="{StaticResource DisplayCorePageTitleTextStyle}"/><TextBlock Text="Save and switch complete display arrangements." Style="{StaticResource DisplayCoreBodyTextStyle}"/></StackPanel><Button x:Name="NewProfileButton" Grid.Column="1" Click="NewProfileClicked" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource AccentButtonStyle}"><StackPanel Orientation="Horizontal" Spacing="6"><Viewbox Width="13" Height="13"><PathIcon Width="16" Height="16" Data="M7.25,1.5 8.75,1.5 8.75,7.25 14.5,7.25 14.5,8.75 8.75,8.75 8.75,14.5 7.25,14.5 7.25,8.75 1.5,8.75 1.5,7.25 7.25,7.25 Z"/></Viewbox><TextBlock Text="New Profile"/></StackPanel></Button></Grid>
+    <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Spacing="3"><TextBlock Text="Profiles" Style="{StaticResource DisplayCorePageTitleTextStyle}"/><TextBlock Text="Save and switch complete display arrangements." Style="{StaticResource DisplayCoreBodyTextStyle}"/></StackPanel><StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center"><Button x:Name="RestoreAllDisplaysButton" Content="Restore All Displays" Click="RestoreAllDisplaysClicked" Style="{StaticResource DisplayCoreQuietButtonStyle}" AutomationProperties.Name="Restore all connected displays"/><Button x:Name="NewProfileButton" Click="NewProfileClicked" Style="{StaticResource AccentButtonStyle}"><StackPanel Orientation="Horizontal" Spacing="6"><Viewbox Width="13" Height="13"><PathIcon Width="16" Height="16" Data="M7.25,1.5 8.75,1.5 8.75,7.25 14.5,7.25 14.5,8.75 8.75,8.75 8.75,14.5 7.25,14.5 7.25,8.75 1.5,8.75 1.5,7.25 7.25,7.25 Z"/></Viewbox><TextBlock Text="New Profile"/></StackPanel></Button></StackPanel></Grid>
     <InfoBar x:Name="ProfileWarningBar" Grid.Row="1" IsOpen="False" Severity="Warning"/>
     <Grid x:Name="ProfileBody" Grid.Row="2" SizeChanged="DrawerSizeChanged">
      <Grid.ColumnDefinitions><ColumnDefinition x:Name="ProfileListColumn" Width="*"/><ColumnDefinition x:Name="ProfileDrawerColumn" Width="0"/></Grid.ColumnDefinitions>
      <ScrollViewer x:Name="ProfileListHost" Style="{StaticResource DisplayCoreScrollViewerStyle}" IsTabStop="True" AutomationProperties.Name="Saved profiles" SizeChanged="ProfilePreviewHostSizeChanged"><StackPanel x:Name="ProfileList" Spacing="10"/></ScrollViewer>
-     <Border x:Name="ProfileDrawer" Grid.Column="1" Visibility="Collapsed" Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="20" Margin="12,0,0,0" CornerRadius="12">
-      <ScrollViewer x:Name="ProfileDrawerScroll" Style="{StaticResource DisplayCoreScrollViewerStyle}"><StackPanel Spacing="18">
+     <Border x:Name="ProfileDrawer" Grid.Column="1" Visibility="Collapsed" Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="16" Margin="14,14,0,84" CornerRadius="12">
+      <ScrollViewer x:Name="ProfileDrawerScroll" Style="{StaticResource DisplayCoreScrollViewerStyle}"><StackPanel Spacing="12">
        <Grid ColumnSpacing="12">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <StackPanel Spacing="3"><TextBlock Text="Create profile" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/><TextBlock Text="Save this display and wallpaper arrangement." TextWrapping="Wrap" Style="{StaticResource DisplayCoreMetadataTextStyle}"/></StackPanel>
@@ -198,28 +323,46 @@
         <StackPanel Spacing="12"><StackPanel Spacing="3"><TextBlock Text="Displays" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBlock Text="Choose the displays included in this profile." Style="{StaticResource DisplayCoreMetadataTextStyle}"/></StackPanel><StackPanel x:Name="ProfileDisplayChoices" Spacing="10"/></StackPanel>
        </Border>
        <Border Style="{StaticResource DisplayCoreProfileEditorSectionStyle}">
-        <StackPanel Spacing="8"><TextBlock Text="Profile name" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBox x:Name="ProfileName" PlaceholderText="e.g. Desk setup" MaxLength="100"/></StackPanel>
+        <StackPanel Spacing="8"><TextBlock Text="Profile name" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBox x:Name="ProfileName" PlaceholderText="2 am Setup" MaxLength="100"/></StackPanel>
        </Border>
        <Border Style="{StaticResource DisplayCoreProfileHotkeySectionStyle}">
         <controls:ProfileHotkeyDisclosure x:Name="NewProfileHotkeyExpander" IsExpanded="False">
-         <controls:ProfileHotkeyDisclosure.Header><StackPanel Spacing="2"><TextBlock Text="Hotkeys" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBlock Text="Optional · apply this profile from anywhere" Style="{StaticResource DisplayCoreMetadataTextStyle}"/></StackPanel></controls:ProfileHotkeyDisclosure.Header>
-         <controls:ProfileHotkeyDisclosure.DisclosureContent><StackPanel x:Name="NewProfileHotkeyContent" Spacing="10" Padding="2,8,2,2">
-          <Button x:Name="NewProfileHotkeyCapture" Content="Press a shortcut"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                  Style="{StaticResource DisplayCoreHotkeyCaptureButtonStyle}"
-                  GotFocus="NewProfileHotkeyCaptureFocused" LostFocus="NewProfileHotkeyCaptureBlurred"
-                  PreviewKeyDown="NewProfileHotkeyCaptureKeyDown"
-                  AutomationProperties.Name="Record profile hotkey"/>
+         <controls:ProfileHotkeyDisclosure.Header>
+          <Grid ColumnSpacing="10">
+           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+           <TextBlock Text="Hotkeys" VerticalAlignment="Center" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/>
+           <TextBlock Grid.Column="1" Text="Optional" FontSize="11" VerticalAlignment="Center" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+          </Grid>
+         </controls:ProfileHotkeyDisclosure.Header>
+         <controls:ProfileHotkeyDisclosure.DisclosureContent><StackPanel x:Name="NewProfileHotkeyContent" Spacing="10" Padding="2,6,2,2">
+          <TextBlock Text="Apply this profile from anywhere." Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+          <Grid ColumnSpacing="8">
+           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+           <Button x:Name="NewProfileHotkeyCapture" Content="Press a shortcut"
+                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                   Style="{StaticResource DisplayCoreHotkeyCaptureButtonStyle}"
+                   IsTabStop="False" IsHitTestVisible="False"
+                   AutomationProperties.Name="Profile hotkey"/>
+           <Button x:Name="NewProfileHotkeyRecordButton" Grid.Column="1" Content="Record"
+                   MinWidth="0" MinHeight="38" Padding="10,6" VerticalAlignment="Center"
+                   Click="NewProfileHotkeyRecordClicked" LostFocus="NewProfileHotkeyRecordBlurred"
+                   PreviewKeyDown="NewProfileHotkeyCaptureKeyDown"
+                   Style="{StaticResource DisplayCoreDangerButtonStyle}"
+                   AutomationProperties.Name="Record shortcut"/>
+          </Grid>
           <Button x:Name="ClearNewProfileHotkeyButton" Content="Remove"
                   Click="ClearNewProfileHotkeyClicked" HorizontalAlignment="Left" Visibility="Collapsed"
                   Style="{StaticResource DisplayCoreDangerButtonStyle}"/>
-          <TextBlock Text="Use a modifier and key together. You can change this later." TextWrapping="Wrap" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
-          <TextBlock x:Name="NewProfileHotkeyError" TextWrapping="Wrap" Foreground="{ThemeResource DisplayCoreDangerBrush}"/>
+          <TextBlock Text="This can be changed later." TextWrapping="Wrap" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+          <StackPanel x:Name="NewProfileHotkeyErrorRow" Orientation="Horizontal" Spacing="7" Visibility="Collapsed">
+           <Viewbox Width="14" Height="14" VerticalAlignment="Center"><PathIcon Width="16" Height="16" Foreground="{ThemeResource DisplayCoreDangerBrush}" Data="M8,1 A7,7 0 1 0 8,15 A7,7 0 1 0 8,1 Z M7.25,4 8.75,4 8.75,9.5 7.25,9.5 Z M7.25,11 8.75,11 8.75,12.5 7.25,12.5 Z"/></Viewbox>
+           <TextBlock x:Name="NewProfileHotkeyError" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource DisplayCoreDangerBrush}"/>
+          </StackPanel>
          </StackPanel></controls:ProfileHotkeyDisclosure.DisclosureContent>
         </controls:ProfileHotkeyDisclosure>
        </Border>
-       <TextBlock x:Name="ProfileEditorError" TextWrapping="Wrap" Foreground="{ThemeResource DisplayCoreDangerBrush}"/>
-       <Border BorderBrush="{ThemeResource DisplayCoreBorderBrush}" BorderThickness="0,1,0,0" Padding="0,16,0,0">
+       <TextBlock x:Name="ProfileEditorError" Visibility="Collapsed" TextWrapping="Wrap" Foreground="{ThemeResource DisplayCoreDangerBrush}"/>
+       <Border BorderBrush="{ThemeResource DisplayCoreBorderBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8"><Button Content="Cancel" Click="CancelProfileClicked" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/><Button x:Name="CreateProfileButton" Content="Create Profile" Click="SaveProfileClicked" Style="{StaticResource AccentButtonStyle}"/></StackPanel>
        </Border>
       </StackPanel></ScrollViewer>
@@ -241,8 +384,8 @@
                                 <Button.Flyout>
                                     <Flyout Placement="BottomEdgeAlignedLeft">
                                         <StackPanel Spacing="5" MaxWidth="310">
-                                            <TextBlock Text="Click a wallpaper to select it and open the apply panel." TextWrapping="Wrap"/>
-                                            <TextBlock Text="The tile is also checked for library actions. Use the checkboxes or Select all for additional wallpapers."
+                                            <TextBlock Text="Click a wallpaper to open the apply panel." TextWrapping="Wrap"/>
+                                            <TextBlock Text="Use the checkboxes or Select all to choose wallpapers for library actions."
                                                        TextWrapping="Wrap" Style="{StaticResource DisplayCoreBodyTextStyle}"/>
                                         </StackPanel>
                                     </Flyout>
@@ -260,7 +403,13 @@
                                 Style="{StaticResource DisplayCoreQuietButtonStyle}"/>
                     </StackPanel>
                 </Grid>
-                <InfoBar x:Name="WallpaperWarningBar" Grid.Row="1" IsOpen="False" IsClosable="True" Severity="Warning"/>
+                <InfoBar x:Name="WallpaperWarningBar" Grid.Row="1" IsOpen="False" IsClosable="True" Severity="Warning">
+                    <InfoBar.ActionButton>
+                        <HyperlinkButton x:Name="WallpaperWarningActionLink"
+                                         Click="WallpaperWarningActionClicked"
+                                         Visibility="Collapsed"/>
+                    </InfoBar.ActionButton>
+                </InfoBar>
                 <Grid Grid.Row="2" ColumnSpacing="10">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="190"/></Grid.ColumnDefinitions>
                     <TextBox x:Name="WallpaperSearch" PlaceholderText="Search wallpapers…"
@@ -321,7 +470,7 @@
                                    Style="{StaticResource DisplayCoreBodyTextStyle}" />
                     </Grid>
                     <Border x:Name="WallpaperAssignmentPanel" Grid.Column="1" Visibility="Collapsed" Style="{StaticResource DisplayCoreSurfaceStyle}"
-                            Padding="16" Margin="14,0,0,0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                            Padding="16" Margin="14,14,0,84" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                      <Grid RowSpacing="10">
                       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                       <Grid ColumnSpacing="8">
@@ -367,19 +516,20 @@
                     </Border>
                 </Grid>
             </Grid>
-   <Grid x:Name="SettingsPage" Grid.Row="2" Visibility="Collapsed" RowSpacing="20">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <StackPanel Spacing="3">
+   <Grid x:Name="SettingsPage" Grid.Row="2" Visibility="Collapsed">
+    <Grid MaxWidth="960" Margin="12,0" HorizontalAlignment="Stretch" RowSpacing="20">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+     <StackPanel Spacing="3">
      <TextBlock Text="Settings" Style="{StaticResource DisplayCorePageTitleTextStyle}"/>
      <TextBlock Text="Appearance, startup, diagnostics, and app information." Style="{StaticResource DisplayCoreBodyTextStyle}"/>
-    </StackPanel>
-    <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" Style="{StaticResource DisplayCoreScrollViewerStyle}">
-     <StackPanel MaxWidth="960" HorizontalAlignment="Left" Padding="0,0,12,24" Spacing="28">
+     </StackPanel>
+     <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" HorizontalContentAlignment="Stretch" Style="{StaticResource DisplayCoreScrollViewerStyle}">
+      <StackPanel HorizontalAlignment="Stretch" Padding="0,0,0,24" Spacing="28">
       <StackPanel Spacing="10">
        <StackPanel Spacing="3"><TextBlock Text="Appearance" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/><TextBlock Text="Match Windows or choose a fixed theme." Style="{StaticResource DisplayCoreBodyTextStyle}"/></StackPanel>
          <Border Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="18,16">
           <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-           <StackPanel Spacing="3" VerticalAlignment="Center"><TextBlock Text="App theme" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBlock Text="System follows your Windows theme automatically." Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap" MaxWidth="320"/></StackPanel>
+           <StackPanel Spacing="3" VerticalAlignment="Center"><TextBlock Text="App theme" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBlock Text="System follows your Windows theme automatically." HorizontalAlignment="Left" Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap" MaxWidth="320"/></StackPanel>
            <Grid Grid.Column="1" Width="300" Height="40" VerticalAlignment="Center">
             <Border CornerRadius="11" Background="{ThemeResource DisplayCoreSegmentTrackBrush}"/>
             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="100"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions>
@@ -394,18 +544,26 @@
       <StackPanel Spacing="10">
        <StackPanel Spacing="3"><TextBlock Text="Startup &amp; background" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/><TextBlock Text="Choose whether DisplayCore is ready when you sign in." Style="{StaticResource DisplayCoreBodyTextStyle}"/></StackPanel>
          <Border Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="18,16">
-          <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-           <StackPanel Spacing="3" VerticalAlignment="Center"><TextBlock Text="Start with Windows" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBlock Text="Open quietly in the system tray at Windows sign-in." Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/></StackPanel>
-           <ToggleSwitch x:Name="StartupToggle" Grid.Column="1" Toggled="StartupToggleChanged" VerticalAlignment="Center" AutomationProperties.Name="Start with Windows"/>
-          </Grid>
+          <StackPanel Spacing="14">
+           <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel Spacing="3" VerticalAlignment="Center"><TextBlock Text="Start with Windows" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBlock Text="Launch DisplayCore when you sign in to Windows." Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/></StackPanel>
+            <ToggleSwitch x:Name="StartupToggle" Grid.Column="1" Toggled="StartupToggleChanged" VerticalAlignment="Center" AutomationProperties.Name="Start with Windows"/>
+           </Grid>
+           <Border Height="1" Background="{ThemeResource DisplayCoreBorderBrush}"/>
+           <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel Spacing="3" VerticalAlignment="Center"><TextBlock Text="Start minimized to tray" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBlock Text="Keep the main window hidden when DisplayCore starts with Windows." Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/></StackPanel>
+            <CheckBox x:Name="StartMinimizedCheckBox" Grid.Column="1" Click="StartMinimizedChanged" VerticalAlignment="Center" AutomationProperties.Name="Start minimized to tray"/>
+           </Grid>
+          </StackPanel>
          </Border>
       </StackPanel>
       <StackPanel Spacing="10">
-       <StackPanel Spacing="3"><TextBlock Text="Diagnostics" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/><TextBlock Text="Access local troubleshooting information." Style="{StaticResource DisplayCoreBodyTextStyle}"/></StackPanel>
+       <StackPanel Spacing="3"><TextBlock Text="Diagnostics" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/><TextBlock Text="Optional logs for troubleshooting." Style="{StaticResource DisplayCoreBodyTextStyle}"/></StackPanel>
          <Border Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="18,16">
-          <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-           <StackPanel Spacing="3" VerticalAlignment="Center"><TextBlock Text="Diagnostic logs" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBlock x:Name="LoggingStatus" TextWrapping="Wrap" Style="{StaticResource DisplayCoreMetadataTextStyle}"/><TextBlock Text="Logs stay on this PC and help explain display, profile, and wallpaper activity." Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/></StackPanel>
-           <Button Grid.Column="1" Content="Open logs folder" Click="OpenLogsClicked" VerticalAlignment="Center" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/>
+          <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+           <StackPanel Spacing="3" VerticalAlignment="Center"><TextBlock Text="Diagnostic logging" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBlock x:Name="LoggingStatus" TextWrapping="Wrap" Style="{StaticResource DisplayCoreMetadataTextStyle}"/></StackPanel>
+           <ToggleSwitch x:Name="DiagnosticLoggingToggle" Grid.Column="1" Toggled="DiagnosticLoggingToggleChanged" VerticalAlignment="Center" OnContent="On" OffContent="Off" AutomationProperties.Name="Diagnostic logging"/>
+           <Button x:Name="OpenLogsButton" Grid.Column="2" Content="Open logs folder" Click="OpenLogsClicked" VerticalAlignment="Center" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/>
           </Grid>
          </Border>
       </StackPanel>
@@ -417,13 +575,52 @@
             <Viewbox Width="21" Height="21" HorizontalAlignment="Center" VerticalAlignment="Center"><PathIcon Width="24" Height="24" Foreground="{ThemeResource DisplayCoreAccentBrush}" Data="M3,4 21,4 21,17 14,17 14,20 10,20 10,17 3,17 Z M5,6 5,15 19,15 19,6 Z"/></Viewbox>
            </Border>
            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center"><TextBlock Text="DisplayCore" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/><TextBlock Text="Monitor profiles and per-display wallpapers for Windows." Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/><TextBlock x:Name="ApplicationVersion" Margin="0,3,0,0" Style="{StaticResource DisplayCoreMetadataTextStyle}"/></StackPanel>
-          </Grid>
-         </Border>
+         </Grid>
+        </Border>
       </StackPanel>
-     </StackPanel>
-    </ScrollViewer>
+      </StackPanel>
+     </ScrollViewer>
+    </Grid>
+    <Button Content="Need help?"
+            Click="DisplayTroubleClicked"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Margin="20"
+            Padding="18,8"
+            MinHeight="38"
+            CornerRadius="19"
+            Canvas.ZIndex="20"
+            Style="{StaticResource DisplayCoreSecondaryButtonStyle}"
+            AutomationProperties.Name="Help with missing or unexpected displays"
+            ToolTipService.ToolTip="Troubleshoot displays"/>
    </Grid>
   </Grid>
  </NavigationView>
+ <Button x:Name="NavigationPaneToggle" Grid.Row="1" Width="40" Height="40" Margin="6,8,0,0"
+         HorizontalAlignment="Left" VerticalAlignment="Top" Padding="0" Canvas.ZIndex="200"
+         Style="{StaticResource DisplayCoreNavigationToggleButtonStyle}" Click="NavigationPaneToggleClicked"
+         AutomationProperties.Name="Close navigation" ToolTipService.ToolTip="Close navigation">
+  <Grid Width="18" Height="18" IsHitTestVisible="False">
+   <Border x:Name="HamburgerTop" Width="18" Height="1.5" CornerRadius="1"
+           VerticalAlignment="Top" Margin="0,3,0,0" RenderTransformOrigin=".5,.5"
+           Style="{StaticResource DisplayCoreNavigationToggleLineStyle}">
+    <Border.RenderTransform><CompositeTransform x:Name="HamburgerTopTransform"/></Border.RenderTransform>
+   </Border>
+   <Border x:Name="HamburgerMiddle" Width="18" Height="1.5" CornerRadius="1"
+           VerticalAlignment="Center" RenderTransformOrigin=".5,.5"
+           Style="{StaticResource DisplayCoreNavigationToggleLineStyle}"/>
+   <Border x:Name="HamburgerBottom" Width="18" Height="1.5" CornerRadius="1"
+           VerticalAlignment="Bottom" Margin="0,0,0,3" RenderTransformOrigin=".5,.5"
+           Style="{StaticResource DisplayCoreNavigationToggleLineStyle}">
+    <Border.RenderTransform><CompositeTransform x:Name="HamburgerBottomTransform"/></Border.RenderTransform>
+   </Border>
+  </Grid>
+ </Button>
+ <Grid x:Name="NavigationPaneTitle" Grid.Row="1" Height="40" Margin="64,8,0,0"
+       HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"
+       Canvas.ZIndex="200">
+  <TextBlock Text="DisplayCore" VerticalAlignment="Center"
+             Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/>
+ </Grid>
  </Grid>
 </Window>

@@ -9,6 +9,16 @@ namespace DisplayCore.Platform.Windows.Tests;
 public sealed class DisplayMapperTests
 {
     [DataTestMethod]
+    [DataRow(@"\\.\DISPLAY1", 9, 1)]
+    [DataRow(@"\\.\DISPLAY12", 9, 12)]
+    [DataRow(@"\\.\display3", 9, 3)]
+    [DataRow("invalid", 9, 9)]
+    [DataRow(null, 9, 9)]
+    public void Windows_display_number_comes_from_source_device_name(
+        string? sourceName, int fallback, int expected) =>
+        Assert.AreEqual(expected, DisplayMapper.WindowsDisplayNumber(sourceName, fallback));
+
+    [DataTestMethod]
     [DataRow(1u, DisplayOrientation.Landscape)]
     [DataRow(2u, DisplayOrientation.Portrait)]
     [DataRow(3u, DisplayOrientation.LandscapeFlipped)]

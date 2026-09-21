@@ -16,6 +16,7 @@ public sealed record DisplayPresentation(
     string? WallpaperFileName,
     string? WallpaperState)
 {
+    public int DisplayNumber { get; init; }
     public string DetectedName { get; init; } = Name;
     public string? CurrentWallpaperPath { get; init; }
     public bool CurrentWallpaperAvailable { get; init; }
@@ -41,8 +42,10 @@ public sealed class DisplayTopologyViewModel
     public DisplayIdentity? SelectedIdentity { get; private set; }
     public int Revision { get; private set; }
     public bool HasPendingChanges => _pendingPositions.Count > 0;
-    public bool CanApplyPendingLayout => false;
-    public bool ExposePendingLayoutEditing => CanApplyPendingLayout;
+    public bool CanApplyPendingLayout => HasPendingChanges && Displays.All(display => display.Identity is not null)
+        && IsPendingLayoutValid;
+    public bool ExposePendingLayoutEditing => _discovered.Length > 0;
+    public bool IsPendingLayoutValid => !DisplayLayoutGeometry.HasOverlaps(LayoutRectangles(Displays));
     public IReadOnlyList<string> Warnings => Array.AsReadOnly(_warnings);
     public IReadOnlyList<KnownDisplayPresentation> KnownDisplays => Array.AsReadOnly(_known);
     public IReadOnlyList<DisplayPresentation> DiscoveredDisplays => Array.AsReadOnly(_discovered);
@@ -64,20 +67,34 @@ public sealed class DisplayTopologyViewModel
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         var next = snapshot.Displays.Where(entry => entry.Display.IsActive).Select(ToPresentation)
-            .Select(display => display with { Name = aliases?.Resolve(display.Identity, display.Name) ?? display.Name })
+            .Select(display => display with
+            {
+                Name = aliases?.Resolve(display.Identity, display.Name) ?? display.Name,
+                DisplayNumber = aliases?.ResolveNumber(display.Identity, display.DisplayNumber) ?? display.DisplayNumber
+            })
             .OrderBy(display => display.Position.X).ThenBy(display => display.Position.Y)
             .ThenBy(display => display.Identity?.Value).ToArray();
         var known = snapshot.KnownDisplays.Select(item => new KnownDisplayPresentation(item.Display.Id,
                 aliases?.Resolve(item.Display.Id, item.Display.FriendlyName) ?? item.Display.FriendlyName, item.IsAvailable, item.Display.Confidence))
             .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ThenBy(item => item.Identity.Value).ToArray();
         var warnings = snapshot.Warnings.ToArray();
-        var presentationChanged = !_discovered.SequenceEqual(next) || !_known.SequenceEqual(known);
+        // Wallpaper convergence intentionally moves through internal states such as
+        // Settling and Candidate. Those state-only observations must update the model,
+        // but must not invalidate every visual tree on Dashboard, Displays, Profiles,
+        // and Wallpapers. Real topology, wallpaper path, and availability changes are
+        // still material and advance the revision normally.
+        var presentationChanged = !MateriallyEquivalent(_discovered, next) || !_known.SequenceEqual(known);
+        var observationChanged = !_discovered.SequenceEqual(next);
         var warningsChanged = !_warnings.SequenceEqual(warnings);
-        if (!presentationChanged && !warningsChanged)
+        if (!presentationChanged && !warningsChanged && !observationChanged)
             return false;
 
         _warnings = warnings;
-        if (!presentationChanged) return false;
+        if (!presentationChanged)
+        {
+            if (observationChanged) _discovered = next;
+            return false;
+        }
 
         var previousSelection = SelectedIdentity;
         _discovered = next;
@@ -89,6 +106,34 @@ public sealed class DisplayTopologyViewModel
                 : next.FirstOrDefault(display => display.IsPrimary && display.Identity is not null)?.Identity
                     ?? next.FirstOrDefault(display => display.Identity is not null)?.Identity;
         Revision++;
+        return true;
+    }
+
+    private static bool MateriallyEquivalent(IReadOnlyList<DisplayPresentation> current,
+        IReadOnlyList<DisplayPresentation> next)
+    {
+        if (current.Count != next.Count) return false;
+        for (var index = 0; index < current.Count; index++)
+        {
+            var left = current[index];
+            var right = next[index];
+            if (left.Identity != right.Identity
+                || left.DisplayNumber != right.DisplayNumber
+                || left.Name != right.Name
+                || left.IsActive != right.IsActive
+                || left.IsPrimary != right.IsPrimary
+                || left.Resolution != right.Resolution
+                || left.RefreshRate != right.RefreshRate
+                || left.Position != right.Position
+                || left.Orientation != right.Orientation
+                || left.Connection != right.Connection
+                || left.WallpaperFileName != right.WallpaperFileName
+                || left.DetectedName != right.DetectedName
+                || !string.Equals(left.CurrentWallpaperPath, right.CurrentWallpaperPath,
+                    StringComparison.OrdinalIgnoreCase)
+                || left.CurrentWallpaperAvailable != right.CurrentWallpaperAvailable)
+                return false;
+        }
         return true;
     }
 
@@ -115,7 +160,50 @@ public sealed class DisplayTopologyViewModel
         return true;
     }
 
+    public bool CompletePendingMove(DisplayIdentity identity, DesktopPosition previousPosition)
+    {
+        if (IsPendingLayoutValid) return true;
+        MovePending(identity, previousPosition);
+        return false;
+    }
+
+    public DisplayLayoutRequest CreateLayoutRequest()
+    {
+        if (!CanApplyPendingLayout)
+            throw new InvalidOperationException("The pending display layout is not valid and ready to apply.");
+        return new(_discovered.Select(display =>
+        {
+            if (display.Identity is not { } id)
+                throw new InvalidOperationException("Every display must have a trusted persistent identity.");
+            var requested = _pendingPositions.TryGetValue(id, out var position) ? position : display.Position;
+            return new DisplayLayoutTarget(id, display.IsPrimary, display.Position, requested,
+                display.Resolution, display.RefreshRate, display.Orientation);
+        }).ToArray());
+    }
+
+    private static IEnumerable<DisplayLayoutRectangle> LayoutRectangles(IEnumerable<DisplayPresentation> displays) =>
+        displays.Where(display => display.Identity is not null).Select(display =>
+        {
+            var size = DisplayLayoutGeometry.LogicalSize(display.Resolution, display.Orientation);
+            return new DisplayLayoutRectangle(display.Identity!.Value, display.Position.X, display.Position.Y,
+                size.Width, size.Height);
+        });
+
     public IReadOnlyList<NormalizedDisplayTile> Normalize() => Normalize(Displays);
+
+    public double DesktopExtent() => DesktopExtent(Displays);
+
+    public static double DesktopExtent(IEnumerable<DisplayPresentation> displays)
+    {
+        var active = displays.Where(display => display.IsActive).ToArray();
+        if (active.Length == 0) return 1;
+        var bounds = active.Select(display => (Display: display, Size: LogicalSize(display))).ToArray();
+        var width = bounds.Max(item => (double)item.Display.Position.X + item.Size.Width)
+            - bounds.Min(item => (double)item.Display.Position.X);
+        var height = bounds.Max(item => (double)item.Display.Position.Y + item.Size.Height)
+            - bounds.Min(item => (double)item.Display.Position.Y);
+        return Math.Max(1, Math.Max(width, height));
+    }
 
     public static IReadOnlyList<NormalizedDisplayTile> Normalize(IEnumerable<DisplayPresentation> displays)
     {
@@ -137,7 +225,7 @@ public sealed class DisplayTopologyViewModel
             .ToArray();
     }
 
-    private static (double Width, double Height) LogicalSize(DisplayPresentation display)
+    public static (double Width, double Height) LogicalSize(DisplayPresentation display)
     {
         var width = Math.Max(1u, display.Resolution.Width);
         var height = Math.Max(1u, display.Resolution.Height);
@@ -155,6 +243,8 @@ public sealed class DisplayTopologyViewModel
             entry.Display.Connection, string.IsNullOrWhiteSpace(path) ? null : Path.GetFileName(path),
             wallpaper?.RestoreState.ToString())
         {
+            // Current Windows presentation number only; persistent identity remains the interaction key.
+            DisplayNumber = entry.Display.EnumerationId,
             CurrentWallpaperPath = wallpaper?.CurrentPath,
             CurrentWallpaperAvailable = !string.IsNullOrWhiteSpace(wallpaper?.CurrentPath)
                 && File.Exists(wallpaper.CurrentPath)

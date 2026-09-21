@@ -32,7 +32,7 @@ internal static class WindowsIdentityEvidenceReader
             return Finish(evidence, [Error("SetupDiGetDeviceInterfaceDetail")]);
         var instance = new StringBuilder(512);
         if (SetupDiGetDeviceInstanceId(devices, ref device, instance, (uint)instance.Capacity, out _))
-            evidence = evidence with { DeviceInstanceId = instance.ToString() };
+            evidence = evidence with { DeviceInstanceId = instance.ToString(), MonitorPathCorrelated = true };
         else warnings.Add(Error("SetupDiGetDeviceInstanceId"));
 
         var hardware = new byte[4096];
@@ -90,7 +90,8 @@ internal static class WindowsIdentityEvidenceReader
                     {
                         DeviceInstanceId = evidence.DeviceInstanceId, ContainerId = evidence.ContainerId,
                         DeviceInstanceIsUnique = evidence.DeviceInstanceIsUnique,
-                        HardwareIds = evidence.HardwareIds, IsInternal = isInternal
+                        HardwareIds = evidence.HardwareIds, IsInternal = isInternal,
+                        MonitorPathCorrelated = evidence.MonitorPathCorrelated
                     };
                 else warnings.Add("EDID base block unavailable/invalid/overridden; no EDID serial identity evidence used.");
             }
@@ -112,7 +113,8 @@ internal static class WindowsIdentityEvidenceReader
             new("Device instance marked unique (driver capability)", e.DeviceInstanceIsUnique.ToString()),
             new("Device container ID", Value(e.ContainerId)),
             new("PnP hardware IDs", e.HardwareIds.Length == 0 ? "Unavailable" : string.Join("; ", e.HardwareIds)),
-            new("Internal panel (driver-reported)", e.IsInternal.ToString())
+            new("Internal panel (driver-reported)", e.IsInternal.ToString()),
+            new("CCD monitor path correlated to device node", e.MonitorPathCorrelated.ToString())
         }, warnings);
     private static string Value(string? value) => string.IsNullOrWhiteSpace(value) ? "Unavailable" : value;
     private static string Error(string operation) => $"{operation}: {new Win32Exception(Marshal.GetLastWin32Error()).Message}";

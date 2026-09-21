@@ -22,6 +22,11 @@ public sealed record DisplayIdentityEvidence
     public string[] HardwareIds { get; init; } = [];
     public string? EdidHash { get; init; }
     public bool IsInternal { get; init; }
+    /// <summary>
+    /// True only when the provider resolved the current CCD monitor interface path to exactly one device node.
+    /// This is provenance for composite identity evidence, not an identity key by itself.
+    /// </summary>
+    public bool MonitorPathCorrelated { get; init; }
 
     public static string? Normalize(string? value)
     {
@@ -40,7 +45,12 @@ public sealed record DisplayIdentityEvidence
 /// <summary>Describes the current route; never used as physical identity proof.</summary>
 public sealed record DisplayConnectionEvidence(
     DisplayConnection Connection, string? MonitorDevicePath, string? AdapterDevicePath,
-    string? AdapterId, string? SourceName, uint? SourceId, uint? TargetId, uint? ConnectorInstance);
+    string? AdapterId, string? SourceName, uint? SourceId, uint? TargetId, uint? ConnectorInstance)
+{
+    // AdapterId is retained as the target adapter identifier for persisted-data compatibility.
+    // SourceAdapterId is diagnostic route evidence only and is never physical identity proof.
+    public string? SourceAdapterId { get; init; }
+}
 
 public sealed record DisplayObservation(DetectedDisplay Display, DisplayIdentityEvidence Evidence, DisplayConnectionEvidence? Connection);
 

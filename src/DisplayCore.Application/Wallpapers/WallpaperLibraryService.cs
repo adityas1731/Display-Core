@@ -61,23 +61,41 @@ public sealed class WallpaperLibrarySelection
 
 public sealed class WallpaperInteractionState
 {
+    private readonly HashSet<DisplayIdentity> _applyTargets = [];
     public Guid? ApplySelection { get; private set; }
+    public IReadOnlySet<DisplayIdentity> ApplyTargets => _applyTargets;
     public WallpaperLibrarySelection Removal { get; } = new();
 
     public void EnterPage() => Removal.Cancel();
     public void SelectForApply(Guid id)
     {
-        if (id != Guid.Empty) ApplySelection = id;
-    }
-
-    public void SelectTile(Guid id)
-    {
         if (id == Guid.Empty) return;
-        SelectForApply(id);
-        Removal.Select([id]);
+        if (ApplySelection != id) _applyTargets.Clear();
+        ApplySelection = id;
     }
 
-    public void ClearApply() => ApplySelection = null;
+    public void SetApplyTarget(DisplayIdentity id, bool selected)
+    {
+        if (selected) _applyTargets.Add(id);
+        else _applyTargets.Remove(id);
+    }
+
+    public void RetainApplyTargets(IEnumerable<DisplayIdentity> available) =>
+        _applyTargets.IntersectWith(available);
+
+    public void CompleteApply(IEnumerable<WallpaperTargetApplyResult> results)
+    {
+        foreach (var result in results.Where(result => result.Succeeded))
+            _applyTargets.Remove(result.DisplayId);
+    }
+
+    public void ClearApplyTargets() => _applyTargets.Clear();
+
+    public void ClearApply()
+    {
+        ApplySelection = null;
+        _applyTargets.Clear();
+    }
 }
 
 public interface IWallpaperImageCatalog
@@ -230,6 +248,79 @@ public sealed class WallpaperApplyService(IDisplayProvider displays, IWallpaperP
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            return await ApplyUnderGateAsync(targetId, image, markRestored: false,
+                beginConvergence: true, cancellationToken);
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async Task<WallpaperBatchApplyResult> RestoreSavedAsync(
+        CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            WallpaperAssignment[] saved;
+            await using (var session = await assignments.OpenAsync(cancellationToken))
+                saved = session.Assignments.Where(item => !string.IsNullOrWhiteSpace(item.Path)).ToArray();
+
+            DisplaySnapshot current;
+            try { current = await displays.GetDisplaysAsync(cancellationToken); }
+            catch (DisplayDiscoveryException)
+            {
+                return new(saved.Select(item => new WallpaperTargetApplyResult(item.DisplayId, false,
+                    "DisplayCore couldn't safely refresh the connected displays.")).ToArray());
+            }
+
+            var connected = current.Displays
+                .Where(entry => entry.Identity?.Id is not null
+                    && WallpaperReconciliationService.IsEligible(entry))
+                .GroupBy(entry => entry.Identity!.Id!.Value)
+                .Where(group => group.Count() == 1)
+                .ToDictionary(group => group.Key, group => group.Single());
+            var results = new List<WallpaperTargetApplyResult>();
+            foreach (var assignment in saved.Where(item => connected.ContainsKey(item.DisplayId))
+                         .OrderBy(item => item.DisplayId.Value))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                WallpaperImageMetadata metadata;
+                try
+                {
+                    if (!Path.IsPathFullyQualified(assignment.Path!) || !files.IsSupported(assignment.Path!)
+                        || !files.FileExists(assignment.Path!))
+                    {
+                        results.Add(new(assignment.DisplayId, false,
+                            "The saved wallpaper image can no longer be found on this PC."));
+                        continue;
+                    }
+                    metadata = await files.InspectAsync(assignment.Path!, cancellationToken);
+                    if (metadata.Width == 0 || metadata.Height == 0)
+                        throw new WallpaperLibraryException("The saved image is unusable.");
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch
+                {
+                    results.Add(new(assignment.DisplayId, false,
+                        "The saved wallpaper image is not a usable image."));
+                    continue;
+                }
+
+                var image = new WallpaperLibraryItem(Guid.Empty, assignment.Path!, metadata.FileName,
+                    metadata.Width, metadata.Height, assignment.FirstAssigned);
+                var result = await ApplyUnderGateAsync(assignment.DisplayId, image,
+                    markRestored: true, beginConvergence: false, cancellationToken);
+                results.Add(new(assignment.DisplayId, result.Succeeded, result.Message));
+            }
+            if (results.Any(result => result.Succeeded)) convergence?.BeginConvergence();
+            return new(results.AsReadOnly());
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<WallpaperApplyResult> ApplyUnderGateAsync(DisplayIdentity targetId,
+        WallpaperLibraryItem image, bool markRestored, bool beginConvergence,
+        CancellationToken cancellationToken)
+    {
             if (!Path.IsPathFullyQualified(image.Path) || !files.IsSupported(image.Path) || !files.FileExists(image.Path))
                 return new(false, "The original image can no longer be found on this PC.");
             try
@@ -249,9 +340,14 @@ public sealed class WallpaperApplyService(IDisplayProvider displays, IWallpaperP
             if (target is null)
                 return new(false, "The selected physical display is disconnected or cannot be resolved safely.");
 
-            try { await wallpapers.ApplyAsync(target, image.Path, cancellationToken); }
+            try { await wallpapers.ApplyExplicitAsync(target, image.Path, cancellationToken); }
             catch (WallpaperTransientException)
             { return new(false, "Wallpaper control is temporarily unavailable for that display. Try again in a moment."); }
+            catch (WallpaperModeException exception) when (exception.DesktopState == WallpaperDesktopState.Spotlight)
+            {
+                return new(false,
+                    "Windows Spotlight is selected in Background settings. Change it to Picture, then try again.");
+            }
             catch (WallpaperException) { return new(false, "Windows couldn't apply the wallpaper to that display."); }
 
             WallpaperInspection readback;
@@ -279,12 +375,12 @@ public sealed class WallpaperApplyService(IDisplayProvider displays, IWallpaperP
             var now = _time.GetUtcNow();
             updated[targetId] = new(targetId, image.Path,
                 updated.GetValueOrDefault(targetId)?.FirstAssigned ?? now, now,
-                updated.GetValueOrDefault(targetId)?.LastRestored);
+                markRestored ? now : updated.GetValueOrDefault(targetId)?.LastRestored);
             await session.SaveAsync(updated.Values.OrderBy(item => item.DisplayId.Value).ToArray(), cancellationToken);
-            convergence?.BeginConvergence();
-            return new(true, $"Wallpaper applied to {target.Display.Name}.");
-        }
-        finally { _gate.Release(); }
+            if (beginConvergence) convergence?.BeginConvergence();
+            return new(true, markRestored
+                ? $"Saved wallpaper restored to {target.Display.Name}."
+                : $"Wallpaper applied to {target.Display.Name}.");
     }
 
     private static bool SamePath(string? left, string? right) =>

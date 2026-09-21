@@ -8,6 +8,14 @@ public sealed class WindowsWallpaperImageCatalog : IWallpaperImageCatalog
 {
     private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
         { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff" };
+    private readonly Func<string, EnumerationOptions, IEnumerable<string>> _enumerateFiles;
+
+    public WindowsWallpaperImageCatalog()
+        : this((path, options) => Directory.EnumerateFiles(path, "*", options)) { }
+
+    internal WindowsWallpaperImageCatalog(
+        Func<string, EnumerationOptions, IEnumerable<string>> enumerateFiles) =>
+        _enumerateFiles = enumerateFiles ?? throw new ArgumentNullException(nameof(enumerateFiles));
 
     public bool FileExists(string path) => File.Exists(path);
     public bool IsSupported(string path) => Extensions.Contains(Path.GetExtension(path));
@@ -46,7 +54,14 @@ public sealed class WindowsWallpaperImageCatalog : IWallpaperImageCatalog
             IgnoreInaccessible = true,
             AttributesToSkip = System.IO.FileAttributes.ReparsePoint
         };
-        return Directory.EnumerateFiles(folder, "*", options).Where(IsSupported)
-            .OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
+        var supported = new List<string>();
+        foreach (var file in _enumerateFiles(folder, options))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (IsSupported(file)) supported.Add(file);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        supported.Sort(StringComparer.OrdinalIgnoreCase);
+        return supported;
     }, cancellationToken);
 }

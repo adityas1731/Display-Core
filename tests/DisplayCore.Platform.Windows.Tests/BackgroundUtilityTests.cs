@@ -41,6 +41,45 @@ public sealed class BackgroundUtilityTests
     }
 
     [TestMethod]
+    public async Task Tray_restore_all_displays_works_without_saved_profiles()
+    {
+        var tray = new Tray();
+        var recovery = new Recovery();
+        var window = new Window();
+        using var controller = new BackgroundUtilityController(new EmptyProfiles(),
+            new ProfileCommandService(new EmptyProfiles()), tray, new Startup(),
+            new HotkeyService(new HotkeyStore(), new Registrar()), new Dispatcher(), window, () => { },
+            displayRecovery: recovery);
+        await controller.InitializeAsync();
+
+        tray.RaiseRestoreDisplays();
+        await WaitForAsync(() => recovery.Calls == 1);
+
+        Assert.AreEqual("Display recovery complete", tray.Notifications.Single().Title);
+        Assert.AreEqual(0, tray.State!.Profiles.Count);
+        Assert.AreEqual(1, window.Refreshes);
+    }
+
+    [TestMethod]
+    public async Task Restore_all_displays_does_not_apply_or_depend_on_laptop_only_saved_profile()
+    {
+        var profile = Profile();
+        var profiles = new Profiles(profile, Applied());
+        var tray = new Tray();
+        var recovery = new Recovery();
+        using var controller = new BackgroundUtilityController(profiles, new(profiles), tray, new Startup(),
+            new HotkeyService(new HotkeyStore(), new Registrar()), new Dispatcher(), new Window(), () => { },
+            displayRecovery: recovery);
+        await controller.InitializeAsync();
+
+        tray.RaiseRestoreDisplays();
+        await WaitForAsync(() => recovery.Calls == 1);
+
+        Assert.AreEqual(0, profiles.ApplyCalls);
+        Assert.AreEqual(1, tray.State!.Profiles.Count);
+    }
+
+    [TestMethod]
     public async Task Hotkey_profile_command_uses_the_same_transactional_service_path()
     {
         var fixture = await Fixture.CreateAsync(Applied(), configureHotkey: true);
@@ -50,6 +89,40 @@ public sealed class BackgroundUtilityTests
 
         Assert.AreEqual(fixture.Profile.Id, fixture.Profiles.LastAppliedId);
         fixture.Dispose();
+    }
+
+    [TestMethod]
+    public async Task Paused_background_blocks_tray_and_hotkey_profiles_until_resumed()
+    {
+        var profile = Profile();
+        var profiles = new Profiles(profile, Applied());
+        var tray = new Tray();
+        var registrar = new Registrar();
+        var binding = new ProfileHotkeyBinding(profile.Id, HotkeyModifiers.Control, 0x31);
+        var hotkeys = new HotkeyService(new HotkeyStore { Items = [binding] }, registrar);
+        using var controller = new BackgroundUtilityController(profiles, new(profiles), tray,
+            new Startup(), hotkeys, new Dispatcher(), new Window(), () => { });
+        await controller.InitializeAsync();
+        var clearsBeforePause = registrar.Clears;
+
+        await controller.SetRunningAsync(false);
+        tray.RaiseProfile(profile.Id);
+        registrar.Raise(profile.Id);
+        await Task.Delay(30);
+
+        Assert.IsFalse(controller.IsRunning);
+        Assert.IsFalse(hotkeys.ActionsEnabled);
+        Assert.AreEqual(clearsBeforePause + 1, registrar.Clears);
+        Assert.AreEqual(0, profiles.ApplyCalls);
+        Assert.AreEqual("DisplayCore is paused", tray.Notifications.Single().Title);
+
+        await controller.SetRunningAsync(true);
+        tray.RaiseProfile(profile.Id);
+        await WaitForAsync(() => profiles.ApplyCalls == 1);
+
+        Assert.IsTrue(controller.IsRunning);
+        Assert.IsTrue(hotkeys.ActionsEnabled);
+        Assert.AreEqual(clearsBeforePause + 2, registrar.Clears);
     }
 
     [TestMethod]
@@ -137,6 +210,45 @@ public sealed class BackgroundUtilityTests
     }
 
     [TestMethod]
+    public async Task Disabling_windows_startup_also_clears_start_minimized()
+    {
+        var profile = Profile();
+        var profiles = new Profiles(profile, Applied());
+        var startup = new Startup { Enabled = true, StartMinimized = true };
+        var preference = new StartMinimizedPreferenceFixture { Enabled = true };
+        using var controller = new BackgroundUtilityController(profiles, new(profiles), new Tray(), startup,
+            new HotkeyService(new HotkeyStore(), new Registrar()), new Dispatcher(), new Window(), () => { },
+            startMinimizedPreference: preference);
+        await controller.InitializeAsync();
+
+        var result = await controller.SetStartupEnabledAsync(false);
+
+        Assert.IsTrue(result.Succeeded);
+        Assert.IsFalse(controller.StartupEnabled);
+        Assert.IsFalse(controller.StartMinimized);
+        Assert.IsFalse(preference.Enabled);
+        Assert.IsFalse(startup.Enabled);
+        Assert.IsFalse(startup.StartMinimized);
+    }
+
+    [TestMethod]
+    public async Task Initialization_clears_stale_minimized_preference_when_startup_is_disabled()
+    {
+        var profile = Profile();
+        var profiles = new Profiles(profile, Applied());
+        var preference = new StartMinimizedPreferenceFixture { Enabled = true };
+        using var controller = new BackgroundUtilityController(profiles, new(profiles), new Tray(), new Startup(),
+            new HotkeyService(new HotkeyStore(), new Registrar()), new Dispatcher(), new Window(), () => { },
+            startMinimizedPreference: preference);
+
+        await controller.InitializeAsync();
+
+        Assert.IsFalse(controller.StartupEnabled);
+        Assert.IsFalse(controller.StartMinimized);
+        Assert.IsFalse(preference.Enabled);
+    }
+
+    [TestMethod]
     public async Task Settings_startup_failure_preserves_previous_state()
     {
         var profile = Profile();
@@ -153,6 +265,51 @@ public sealed class BackgroundUtilityTests
         Assert.IsFalse(result.Enabled);
         Assert.IsFalse(controller.StartupEnabled);
         Assert.AreEqual(UserNotificationSeverity.Error, tray.Notifications.Single().Severity);
+    }
+
+    [TestMethod]
+    public async Task Start_minimized_setting_persists_and_updates_active_startup_command()
+    {
+        var profile = Profile();
+        var profiles = new Profiles(profile, Applied());
+        var startup = new Startup { Enabled = true, StartMinimized = true };
+        var preference = new StartMinimizedPreferenceFixture { Enabled = true };
+        using var controller = new BackgroundUtilityController(profiles, new(profiles), new Tray(), startup,
+            new HotkeyService(new HotkeyStore(), new Registrar()), new Dispatcher(), new Window(), () => { },
+            startMinimizedPreference: preference);
+        await controller.InitializeAsync();
+
+        var result = await controller.SetStartMinimizedAsync(false);
+
+        Assert.IsTrue(result.Succeeded);
+        Assert.IsFalse(controller.StartMinimized);
+        Assert.IsFalse(preference.Enabled);
+        Assert.IsFalse(startup.StartMinimized);
+        Assert.AreEqual(1, startup.Writes);
+    }
+
+    [TestMethod]
+    public async Task Start_minimized_cannot_be_enabled_without_windows_startup()
+    {
+        var profile = Profile();
+        var profiles = new Profiles(profile, Applied());
+        var startup = new Startup { Enabled = false, StartMinimized = false };
+        var preference = new StartMinimizedPreferenceFixture { Enabled = false };
+        using var controller = new BackgroundUtilityController(profiles, new(profiles), new Tray(), startup,
+            new HotkeyService(new HotkeyStore(), new Registrar()), new Dispatcher(), new Window(), () => { },
+            startMinimizedPreference: preference);
+        await controller.InitializeAsync();
+
+        var result = await controller.SetStartMinimizedAsync(true);
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsFalse(result.Enabled);
+        Assert.AreEqual("Enable Start with Windows first.", result.Error);
+        Assert.IsFalse(controller.StartMinimized);
+        Assert.IsFalse(preference.Enabled);
+        Assert.IsFalse(controller.StartupEnabled);
+        Assert.IsFalse(startup.Enabled);
+        Assert.AreEqual(0, startup.Writes);
     }
 
     private static ProfileApplyResult Applied() =>
@@ -219,11 +376,34 @@ public sealed class BackgroundUtilityTests
         { ApplyCalls++; LastAppliedId = id; return ApplyOverride ?? Task.FromResult(result); }
     }
 
+    private sealed class EmptyProfiles : IDisplayProfileService
+    {
+        public Task<IReadOnlyList<DisplayProfile>> ListAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DisplayProfile>>([]);
+        public Task<DisplayProfile> CaptureAsync(string name, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task DeleteAsync(Guid id, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<ProfileApplyResult> ApplyAsync(Guid id, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class Recovery : IDisplayRecoveryService
+    {
+        public int Calls;
+        public Task<DisplayRecoveryResult> RestoreAllDisplaysAsync(CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(new DisplayRecoveryResult(true, true, "Restored."));
+        }
+    }
+
     private sealed class Tray : ITrayIcon
     {
         public event EventHandler? OpenRequested { add { } remove { } }
         public event EventHandler? ExitRequested { add { } remove { } }
         public event EventHandler? StartupToggleRequested { add { } remove { } }
+        public event EventHandler? RestoreDisplaysRequested;
         public event EventHandler<TrayProfileEventArgs>? ProfileRequested;
         public TrayState? State;
         public List<(string Title, string Message, UserNotificationSeverity Severity)> Notifications { get; } = [];
@@ -231,14 +411,16 @@ public sealed class BackgroundUtilityTests
         public void ShowNotification(string title, string message, UserNotificationSeverity severity) =>
             Notifications.Add((title, message, severity));
         public void RaiseProfile(Guid id) => ProfileRequested?.Invoke(this, new(id));
+        public void RaiseRestoreDisplays() => RestoreDisplaysRequested?.Invoke(this, EventArgs.Empty);
         public void Dispose() { }
     }
 
     private sealed class Registrar : IGlobalHotkeyRegistrar
     {
         public event EventHandler<ProfileHotkeyEventArgs>? Pressed;
+        public int Clears;
         public HotkeyRegistrationResult Register(ProfileHotkeyBinding binding) => new(true);
-        public void Clear() { }
+        public void Clear() => Clears++;
         public void Dispose() { }
         public void Raise(Guid id) => Pressed?.Invoke(this, new(id));
     }
@@ -255,13 +437,25 @@ public sealed class BackgroundUtilityTests
     private sealed class Startup : IStartupRegistration
     {
         public bool Enabled;
+        public bool StartMinimized = true;
         public bool ThrowOnSet;
-        public bool IsEnabled() => Enabled;
-        public void SetEnabled(bool enabled)
+        public int Writes;
+        public bool IsEnabled(bool startMinimized) => Enabled && StartMinimized == startMinimized;
+        public void SetEnabled(bool enabled, bool startMinimized)
         {
             if (ThrowOnSet) throw new InvalidOperationException("fixture");
             Enabled = enabled;
+            StartMinimized = startMinimized;
+            Writes++;
         }
+    }
+
+    private sealed class StartMinimizedPreferenceFixture : IStartMinimizedPreference
+    {
+        public bool Enabled { get; set; } = true;
+        public Task LoadAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SetEnabledAsync(bool enabled, CancellationToken cancellationToken = default)
+        { Enabled = enabled; return Task.CompletedTask; }
     }
 
     private sealed class Dispatcher : IUiDispatcher
@@ -271,9 +465,10 @@ public sealed class BackgroundUtilityTests
 
     private sealed class Window : IBackgroundWindow
     {
-        public int Opens, WallpaperOpens;
+        public int Opens, WallpaperOpens, Refreshes;
         public void ShowAndActivate() => Opens++;
         public void OpenWallpapers() => WallpaperOpens++;
+        public void RefreshDisplays() => Refreshes++;
         public void Hide() { }
         public void CloseForExit() { }
     }

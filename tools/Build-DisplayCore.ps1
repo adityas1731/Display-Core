@@ -9,7 +9,7 @@ $solutionPath = Join-Path $repoRoot 'DisplayCore.sln'
 $appOutput = Join-Path $repoRoot 'src\DisplayCore.App\bin\Debug\net8.0-windows10.0.19041.0\win-x64'
 $artifactsRoot = Join-Path $repoRoot 'artifacts'
 $currentDirectory = Join-Path $artifactsRoot 'current'
-$currentExecutable = Join-Path $currentDirectory 'DisplayCore.App.exe'
+$currentExecutable = Join-Path $currentDirectory 'DisplayCore.exe'
 $promotionId = [Guid]::NewGuid().ToString('N')
 $nextDirectory = Join-Path $artifactsRoot "current-next-$promotionId"
 $previousDirectory = Join-Path $artifactsRoot "current-previous-$promotionId"
@@ -71,8 +71,8 @@ try {
         exit $LASTEXITCODE
     }
 
-    if (-not (Test-Path -LiteralPath (Join-Path $appOutput 'DisplayCore.App.exe') -PathType Leaf)) {
-        throw "Validated app output is missing DisplayCore.App.exe: $appOutput"
+    if (-not (Test-Path -LiteralPath (Join-Path $appOutput 'DisplayCore.exe') -PathType Leaf)) {
+        throw "Validated app output is missing DisplayCore.exe: $appOutput"
     }
 
     if (Test-ExecutableIsRunning -ExecutablePath $currentExecutable) {
@@ -87,9 +87,9 @@ try {
     try {
         Copy-Item -Path (Join-Path $appOutput '*') -Destination $nextDirectory -Recurse -Force
 
-        $nextExecutable = Join-Path $nextDirectory 'DisplayCore.App.exe'
+        $nextExecutable = Join-Path $nextDirectory 'DisplayCore.exe'
         if (-not (Test-Path -LiteralPath $nextExecutable -PathType Leaf)) {
-            throw 'Promotion copy is incomplete: DisplayCore.App.exe was not copied.'
+            throw 'Promotion copy is incomplete: DisplayCore.exe was not copied.'
         }
 
         $sourceFileCount = @(Get-ChildItem -LiteralPath $appOutput -File -Recurse).Count

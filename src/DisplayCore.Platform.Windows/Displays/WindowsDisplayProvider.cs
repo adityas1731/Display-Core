@@ -65,7 +65,9 @@ public sealed class WindowsDisplayProvider : IDisplayProvider
                 if (sourceError == 0 && source.Name is not null) desktopMonitors.TryGetValue(source.Name, out desktop);
                 if (desktop is null)
                     warnings.Add($"Display {i + 1}: no matching desktop monitor. Geometry and primary state use the CCD source fallback; refresh after the topology settles.");
-                var display = DisplayMapper.Map(i + 1, path, sourceMode,
+                var display = DisplayMapper.Map(
+                    DisplayMapper.WindowsDisplayNumber(sourceError == 0 ? source.Name : null, i + 1),
+                    path, sourceMode,
                     targetError == 0 ? target.FriendlyName : null,
                     targetError == 0 ? target.DevicePath : null,
                     sourceError == 0 ? source.Name : null, desktop);
@@ -108,6 +110,9 @@ public sealed class WindowsDisplayProvider : IDisplayProvider
                     ConnectionEvidence = new(display.Connection, display.DeviceIdentity, adapterError == 0 ? adapter.DevicePath : null,
                         path.Target.Adapter.ToString(), sourceError == 0 ? source.Name : null, path.Source.Id, path.Target.Id,
                         targetError == 0 ? target.ConnectorInstance : null)
+                    {
+                        SourceAdapterId = path.Source.Adapter.ToString()
+                    }
                 });
             }
             // Mirrored targets deliberately remain separate, even when they share a source.

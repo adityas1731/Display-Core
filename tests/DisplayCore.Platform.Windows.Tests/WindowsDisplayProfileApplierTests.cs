@@ -222,10 +222,19 @@ public sealed class WindowsDisplayProfileApplierTests
     public async Task Missing_required_target_is_unavailable_without_native_mutation()
     {
         var api = new Api([]);
+        var known = Known() with
+        {
+            FriendlyName = "Samsung Odyssey G7",
+            LastConnection = new(DisplayConnection.DisplayPort, null, null, null, null, null, null, null)
+        };
         var result = await new WindowsDisplayProfileApplier(api, new Verification([MatchingDisplay()]), TimeProvider.System)
-            .ApplyAsync(Profile(), [Known()], Context, default);
+            .ApplyAsync(Profile(), [known], Context, default);
         Assert.AreEqual(ProfileApplyStatus.Unavailable, result.Status);
         Assert.AreEqual(0, api.Calls.Count);
+        var diagnostic = result.Diagnostics.Single(item => item.Contains("Required display unavailable", StringComparison.Ordinal));
+        StringAssert.Contains(diagnostic, $"displayId=\"{Identity}\"");
+        StringAssert.Contains(diagnostic, "name=\"Samsung Odyssey G7\"");
+        StringAssert.Contains(diagnostic, "connector=\"DisplayPort\"");
     }
 
     [TestMethod]

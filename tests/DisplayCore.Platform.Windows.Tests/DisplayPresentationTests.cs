@@ -11,6 +11,20 @@ namespace DisplayCore.Platform.Windows.Tests;
 public sealed class DisplayPresentationTests
 {
     [TestMethod]
+    public void Product_version_prefers_semantic_informational_metadata_over_clr_version()
+    {
+        Assert.AreEqual("1.0.0-rc1.5.2",
+            ProductVersionPresentation.Resolve("1.0.0-rc1.5.2", new Version(1, 0, 0, 0)));
+    }
+
+    [TestMethod]
+    public void Product_version_fallback_does_not_require_informational_metadata()
+    {
+        Assert.AreEqual("1.0.0",
+            ProductVersionPresentation.Resolve(null, new Version(1, 0, 0)));
+    }
+
+    [TestMethod]
     public void Topology_normalizes_positive_coordinates()
     {
         var model = new DisplayTopologyViewModel();
@@ -130,6 +144,40 @@ public sealed class DisplayPresentationTests
     }
 
     [TestMethod]
+    public void Wallpaper_convergence_state_only_update_does_not_rebuild_material_presentation()
+    {
+        var identity = Id();
+        var entry = Entry(identity, "Display", 0, 0, 1920, 1080, primary: true);
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(entry with
+        {
+            Wallpaper = new(@"C:\Fixtures\stable.jpg", null, "fixture", true,
+                WallpaperRestoreState.Settling, null)
+        }));
+        var revision = model.Revision;
+
+        foreach (var state in new[]
+        {
+            WallpaperRestoreState.Pending,
+            WallpaperRestoreState.Candidate,
+            WallpaperRestoreState.Captured,
+            WallpaperRestoreState.Current
+        })
+        {
+            var changed = model.Update(Snapshot(entry with
+            {
+                Wallpaper = new(@"C:\Fixtures\stable.jpg", null, "fixture", true, state, null)
+            }));
+
+            Assert.IsFalse(changed,
+                $"The {state} convergence transition must not rebuild all visible pages.");
+            Assert.AreEqual(revision, model.Revision);
+        }
+        Assert.AreEqual(nameof(WallpaperRestoreState.Current), model.SelectedDisplay!.WallpaperState,
+            "The latest observation must still be retained for later targeted presentation.");
+    }
+
+    [TestMethod]
     public void Wallpaper_file_availability_change_updates_presentation()
     {
         var directory = Path.Combine(Path.GetTempPath(), "DisplayCore-presentation-" + Guid.NewGuid());
@@ -173,6 +221,94 @@ public sealed class DisplayPresentationTests
     }
 
     [TestMethod]
+    public void Transient_identity_gap_reuses_the_unique_topology_tile_without_assigning_identity()
+    {
+        var trusted = Presentation(Id(), 1920, 0, DisplayConnection.DisplayPort);
+        var transient = Presentation(null, 1920, 0, DisplayConnection.DisplayPort);
+
+        var index = DisplayVisualContinuity.FindReusableIndex([trusted], transient);
+
+        Assert.AreEqual(0, index);
+        Assert.IsNull(transient.Identity,
+            "Visual continuity must not promote a transient endpoint to a trusted identity.");
+    }
+
+    [TestMethod]
+    public void Transient_identity_gap_does_not_merge_ambiguous_overlapping_displays()
+    {
+        var transient = Presentation(null, 0, 0, DisplayConnection.DisplayPort);
+        var candidates = new[]
+        {
+            Presentation(Id(), 0, 0, DisplayConnection.DisplayPort),
+            Presentation(Id(), 0, 0, DisplayConnection.DisplayPort)
+        };
+
+        Assert.AreEqual(-1, DisplayVisualContinuity.FindReusableIndex(candidates, transient));
+    }
+
+    [TestMethod]
+    public void Identical_external_models_in_distinct_positions_reuse_only_the_matching_tile()
+    {
+        var left = Presentation(Id(), -1920, 0, DisplayConnection.DisplayPort);
+        var right = Presentation(Id(), 1920, 0, DisplayConnection.DisplayPort);
+        var transientRight = Presentation(null, 1920, 0, DisplayConnection.DisplayPort);
+
+        Assert.AreEqual(1, DisplayVisualContinuity.FindReusableIndex([left, right], transientRight));
+    }
+
+    [TestMethod]
+    public void Complete_visual_plan_reserves_exact_identity_before_matching_anonymous_endpoint()
+    {
+        var firstId = Id();
+        var secondId = Id();
+        var existing = new[]
+        {
+            Presentation(firstId, 0, 0, DisplayConnection.DisplayPort),
+            Presentation(secondId, 0, 0, DisplayConnection.DisplayPort)
+        };
+        var next = new[]
+        {
+            Presentation(null, 0, 0, DisplayConnection.DisplayPort),
+            Presentation(secondId, 0, 0, DisplayConnection.DisplayPort)
+        };
+
+        var matches = DisplayVisualContinuity.MatchReusableIndices(existing, next);
+
+        CollectionAssert.AreEqual(new[] { 0, 1 }, matches.ToArray());
+        Assert.IsNull(next[0].Identity,
+            "Reusing a visual must not assign trusted identity to an anonymous endpoint.");
+    }
+
+    [TestMethod]
+    public void Single_transient_endpoint_retains_visual_when_windows_temporarily_changes_its_slot_metadata()
+    {
+        var existing = Presentation(Id(), 1920, 0, DisplayConnection.DisplayPort);
+        var transient = Presentation(null, 0, 0, DisplayConnection.Unknown);
+
+        var matches = DisplayVisualContinuity.MatchReusableIndices([existing], [transient]);
+
+        CollectionAssert.AreEqual(new[] { 0 }, matches.ToArray());
+    }
+
+    [TestMethod]
+    public void Complete_visual_plan_does_not_pair_ambiguous_anonymous_overlapping_endpoints()
+    {
+        var existing = new[]
+        {
+            Presentation(Id(), 0, 0, DisplayConnection.DisplayPort),
+            Presentation(Id(), 0, 0, DisplayConnection.DisplayPort)
+        };
+        var next = new[]
+        {
+            Presentation(null, 0, 0, DisplayConnection.DisplayPort),
+            Presentation(null, 0, 0, DisplayConnection.DisplayPort)
+        };
+
+        CollectionAssert.AreEqual(new[] { -1, -1 },
+            DisplayVisualContinuity.MatchReusableIndices(existing, next).ToArray());
+    }
+
+    [TestMethod]
     public void Disconnected_monitor_is_removed_from_active_topology_and_retained_as_known()
     {
         var active = Id();
@@ -199,8 +335,8 @@ public sealed class DisplayPresentationTests
         Assert.IsTrue(model.MovePending(identity, new(320, -120)));
         Assert.AreEqual(new DesktopPosition(320, -120), model.SelectedDisplay!.Position);
         Assert.IsTrue(model.HasPendingChanges);
-        Assert.IsFalse(model.CanApplyPendingLayout);
-        Assert.IsFalse(model.ExposePendingLayoutEditing);
+        Assert.IsTrue(model.CanApplyPendingLayout);
+        Assert.IsTrue(model.ExposePendingLayoutEditing);
 
         Assert.IsTrue(model.CancelPending());
         Assert.AreEqual(new DesktopPosition(0, 0), model.SelectedDisplay!.Position);
@@ -242,6 +378,21 @@ public sealed class DisplayPresentationTests
 
         Assert.IsFalse(model.Update(snapshot with { CapturedAt = snapshot.CapturedAt.AddMinutes(1) }));
         Assert.AreEqual(new DesktopPosition(100, 100), model.SelectedDisplay!.Position);
+    }
+
+    [TestMethod]
+    public void Material_topology_change_discards_pending_layout()
+    {
+        var identity = Id();
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(Entry(identity, "Display", 0, 0, 1920, 1080, primary: true)));
+        model.MovePending(identity, new(100, 0));
+
+        Assert.IsTrue(model.Update(Snapshot(
+            Entry(identity, "Display", 0, 0, 2560, 1440, primary: true))));
+
+        Assert.IsFalse(model.HasPendingChanges);
+        Assert.AreEqual(new DesktopPosition(0, 0), model.SelectedDisplay!.Position);
     }
 
     [TestMethod]
@@ -311,6 +462,112 @@ public sealed class DisplayPresentationTests
         };
 
         Assert.AreEqual(0, PageWarningPresenter.Create(Snapshot(resolved)).Wallpapers.Count);
+    }
+
+    [TestMethod]
+    public void Spotlight_warning_explains_the_windows_setting_and_picture_requirement()
+    {
+        var entry = Entry(Id(), "Display", 0, 0, 1920, 1080, primary: true) with
+        {
+            Wallpaper = new(null, null, "fixture", true, WallpaperRestoreState.ExternallyManaged,
+                "Wallpaper is managed externally.", WallpaperDesktopState.Spotlight)
+        };
+
+        var presentation = PageWarningPresenter.Create(Snapshot(entry));
+        var warning = presentation.Wallpapers.Single();
+
+        Assert.AreEqual("Windows Spotlight", presentation.WallpaperTitle);
+        StringAssert.Contains(warning, "Picture");
+        StringAssert.Contains(warning, "saved wallpapers are safe");
+        Assert.IsTrue(presentation.ShowWallpaperSettingsLink);
+        Assert.IsFalse(presentation.ShowWallpaperRestoreAction);
+    }
+
+    [TestMethod]
+    public void Duplicated_picture_after_spotlight_offers_explicit_saved_wallpaper_restore()
+    {
+        var firstId = Id();
+        var secondId = Id();
+        var now = DateTimeOffset.Parse("2026-09-20T10:00:00Z");
+        var first = Entry(firstId, "First", 0, 0, 1920, 1080, primary: true) with
+        {
+            Wallpaper = new(@"C:\Wallpapers\shared.jpg",
+                new(firstId, @"C:\Wallpapers\first.jpg", now, now, null), "fixture", true,
+                WallpaperRestoreState.Preserved, null, WallpaperDesktopState.Picture)
+        };
+        var second = Entry(secondId, "Second", 1920, 0, 1920, 1080) with
+        {
+            Wallpaper = new(@"C:\Wallpapers\shared.jpg",
+                new(secondId, @"C:\Wallpapers\second.jpg", now, now, null), "fixture", true,
+                WallpaperRestoreState.Preserved, null, WallpaperDesktopState.Picture)
+        };
+
+        var presentation = PageWarningPresenter.Create(Snapshot(first, second));
+
+        Assert.IsTrue(presentation.ShowWallpaperRestoreAction);
+        Assert.IsFalse(presentation.ShowWallpaperSettingsLink);
+        StringAssert.Contains(presentation.Wallpapers.Single(), "saved per-display wallpapers");
+    }
+
+    [TestMethod]
+    public void Intentional_shared_saved_picture_does_not_offer_restore()
+    {
+        var firstId = Id();
+        var secondId = Id();
+        var now = DateTimeOffset.Parse("2026-09-20T10:00:00Z");
+        const string shared = @"C:\Wallpapers\shared.jpg";
+        var first = Entry(firstId, "First", 0, 0, 1920, 1080, primary: true) with
+        {
+            Wallpaper = new(shared, new(firstId, shared, now, now, null), "fixture", true,
+                WallpaperRestoreState.Current, null, WallpaperDesktopState.Picture)
+        };
+        var second = Entry(secondId, "Second", 1920, 0, 1920, 1080) with
+        {
+            Wallpaper = new(shared, new(secondId, shared, now, now, null), "fixture", true,
+                WallpaperRestoreState.Current, null, WallpaperDesktopState.Picture)
+        };
+
+        var presentation = PageWarningPresenter.Create(Snapshot(first, second));
+
+        Assert.IsFalse(presentation.ShowWallpaperRestoreAction);
+        Assert.AreEqual(0, presentation.Wallpapers.Count);
+    }
+
+    [DataTestMethod]
+    [DataRow(WallpaperDesktopState.Slideshow, "Slideshow")]
+    [DataRow(WallpaperDesktopState.Spotlight, "Windows Spotlight")]
+    [DataRow(WallpaperDesktopState.SolidColor, "Solid color")]
+    [DataRow(WallpaperDesktopState.Span, "Span")]
+    [DataRow(WallpaperDesktopState.Disabled, "Background images disabled")]
+    [DataRow(WallpaperDesktopState.RemoteSession, "Remote session")]
+    [DataRow(WallpaperDesktopState.Unknown, "Picture mode required")]
+    public void Every_non_picture_mode_has_specific_guidance_and_background_settings_action(
+        WallpaperDesktopState state, string expected)
+    {
+        var entry = Entry(Id(), "Display", 0, 0, 1920, 1080, primary: true) with
+        {
+            Wallpaper = new(null, null, "fixture", true, WallpaperRestoreState.ExternallyManaged,
+                null, state)
+        };
+
+        var presentation = PageWarningPresenter.Create(Snapshot(entry));
+
+        Assert.AreEqual(expected, presentation.WallpaperTitle);
+        StringAssert.Contains(presentation.Wallpapers.Single(), "Picture");
+        StringAssert.Contains(presentation.Wallpapers.Single(), "saved wallpapers are safe");
+        Assert.IsTrue(presentation.ShowWallpaperSettingsLink);
+    }
+
+    [TestMethod]
+    public void Picture_mapping_warning_does_not_offer_background_settings_link()
+    {
+        var entry = Entry(Id(), "Display", 0, 0, 1920, 1080, primary: true) with
+        {
+            Wallpaper = new(null, null, "fixture", true, WallpaperRestoreState.Unavailable,
+                "Wallpaper mapping is temporarily unavailable.", WallpaperDesktopState.Picture)
+        };
+
+        Assert.IsFalse(PageWarningPresenter.Create(Snapshot(entry)).ShowWallpaperSettingsLink);
     }
 
     [TestMethod]
@@ -387,6 +644,11 @@ public sealed class DisplayPresentationTests
     }
 
     private static DisplayIdentity Id() => DisplayIdentity.Create();
+
+    private static DisplayPresentation Presentation(DisplayIdentity? identity, int x, int y,
+        DisplayConnection connection) => new(identity, "Monitor", true, false, new(1920, 1080),
+            new(60, 1), new(x, y), DisplayOrientation.Landscape, connection, null, null)
+        { DetectedName = "Monitor" };
 
     private static DisplayEntry Entry(DisplayIdentity identity, string name, int x, int y, uint width, uint height,
         bool primary = false, DisplayOrientation orientation = DisplayOrientation.Landscape)

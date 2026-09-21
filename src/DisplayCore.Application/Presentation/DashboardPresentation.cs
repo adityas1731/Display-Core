@@ -113,6 +113,16 @@ public static class DashboardPresentation
             .ThenBy(p => p.Preview.Profile.Id);
 }
 
+public static class DisplayTroubleshootingPresentation
+{
+    public static string RefreshResult(int displayCount) => displayCount switch
+    {
+        <= 0 => "Check the monitor's power, cable, and input, then open Windows Display Settings.",
+        1 => "1 display found",
+        _ => $"{displayCount} displays found"
+    };
+}
+
 public static class DrawerPresentation
 {
     public const double OverlayBreakpoint = 1040;
@@ -125,6 +135,9 @@ public static class ContextPanelPresentation
 {
     public const double DashboardOverlayBreakpoint = 900;
     public const double WallpaperOverlayBreakpoint = 1000;
+    public const double TopInset = 14;
+    public const double MaximumBottomInset = 84;
+    public const double MinimumBottomInset = 20;
 
     public static bool DashboardUsesOverlay(double availableWidth) =>
         availableWidth < DashboardOverlayBreakpoint;
@@ -137,6 +150,11 @@ public static class ContextPanelPresentation
 
     public static double WallpaperWidth(double availableWidth) =>
         Math.Min(420, Math.Max(360, availableWidth * .34));
+
+    public static double BottomInset(double availableHeight) =>
+        !double.IsFinite(availableHeight) || availableHeight <= 0
+            ? MinimumBottomInset
+            : Math.Clamp((availableHeight - 420) * .2, MinimumBottomInset, MaximumBottomInset);
 }
 
 public static class TopologyViewportPresentation
@@ -196,8 +214,8 @@ public readonly record struct WallpaperGalleryLayout(int Columns, double ItemWid
 
 public static class WallpaperSelectionPresentation
 {
-    public const double SelectorSize = 20;
-    public const double SelectorCornerRadius = 5;
+    public const double SelectorSize = 18;
+    public const double SelectorCornerRadius = 4.5;
     public const double SelectorInset = 9;
 }
 

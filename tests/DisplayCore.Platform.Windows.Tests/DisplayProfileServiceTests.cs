@@ -32,6 +32,22 @@ public sealed class DisplayProfileServiceTests
     }
 
     [TestMethod]
+    public async Task Capture_succeeds_for_correlated_serialless_internal_panel_composite()
+    {
+        var registry = new RegistryStore();
+        var displays = new IdentityDisplayProvider(new InternalPanelDisplays(), registry);
+        var profiles = new Store();
+        var service = new DisplayProfileService(displays, profiles, new Applier(), new Transitions());
+
+        var profile = await service.CaptureAsync("Laptop");
+
+        Assert.AreEqual(1, profile.Displays.Count);
+        Assert.AreEqual(registry.Items.Single().Id, profile.Displays.Single().DisplayId);
+        Assert.AreEqual(IdentityConfidence.Strong, registry.Items.Single().Confidence);
+        Assert.AreEqual(1, profiles.SaveCalls);
+    }
+
+    [TestMethod]
     public async Task Different_name_with_same_topology_is_rejected_without_persisting()
     {
         var store = new Store();
@@ -223,6 +239,40 @@ public sealed class DisplayProfileServiceTests
                 [new DisplayEntry(detected, []) { Identity = resolution, IdentityEvidence = evidence }], [])
                 { KnownDisplays = [new(known, true)] });
         }
+    }
+
+    private sealed class InternalPanelDisplays : IDisplayProvider
+    {
+        public Task<DisplaySnapshot> GetDisplaysAsync(CancellationToken cancellationToken = default)
+        {
+            var detected = new DetectedDisplay(1, "Internal panel", "panel-path", true, true,
+                new(2560, 1600), new(60, 1), new(0, 0), DisplayOrientation.Landscape,
+                DisplayConnection.Internal, "LEN", "40A6");
+            var evidence = new DisplayIdentityEvidence
+            {
+                Manufacturer = "LEN", Product = "40A6", DeviceInstanceId = "panel-device",
+                ContainerId = "machine-container", EdidHash = "EDID-HASH",
+                HardwareIds = ["MONITOR\\LEN40A6"], IsInternal = true, MonitorPathCorrelated = true
+            };
+            var connection = new DisplayConnectionEvidence(DisplayConnection.Internal, "panel-path", "adapter-path",
+                "target-luid", "DISPLAY1", 0, 0, 0);
+            return Task.FromResult(new DisplaySnapshot(DateTimeOffset.UtcNow,
+                [new DisplayEntry(detected, []) { IdentityEvidence = evidence, ConnectionEvidence = connection }], []));
+        }
+    }
+
+    private sealed class RegistryStore : IDisplayRegistryStore, IDisplayRegistrySession
+    {
+        public KnownDisplay[] Items { get; private set; } = [];
+        public IReadOnlyList<KnownDisplay> Displays => Items;
+        public Task<IDisplayRegistrySession> OpenAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IDisplayRegistrySession>(this);
+        public Task SaveAsync(IReadOnlyList<KnownDisplay> displays, CancellationToken cancellationToken = default)
+        {
+            Items = displays.ToArray();
+            return Task.CompletedTask;
+        }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private sealed class Store : IDisplayProfileStore, IDisplayProfileStoreSession

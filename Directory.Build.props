@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Release/package scripts override Version and InformationalVersion from their single
+         semantic version argument. Local builds remain clearly identifiable as development. -->
+    <Version Condition="'$(Version)' == ''">1.0.0-dev</Version>
+    <InformationalVersion Condition="'$(InformationalVersion)' == ''">$(Version)</InformationalVersion>
+  </PropertyGroup>
+</Project>

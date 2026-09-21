@@ -13,7 +13,23 @@ public sealed class HotkeyService(IHotkeyStore store, IGlobalHotkeyRegistrar reg
     private HashSet<Guid> _availableProfiles = [];
     private bool _disposed;
     private bool _initialized;
+    private bool _actionsEnabled = true;
     public bool IsCapturing { get; set; }
+    public bool ActionsEnabled => Volatile.Read(ref _actionsEnabled);
+
+    public async Task<HotkeyConfigurationResult> SetActionsEnabledAsync(bool enabled,
+        CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (ActionsEnabled == enabled) return new([]);
+            Volatile.Write(ref _actionsEnabled, enabled);
+            return RegisterAvailable();
+        }
+        finally { _gate.Release(); }
+    }
     private readonly Dictionary<Guid, HotkeyStatus> _statuses = [];
     private readonly Dictionary<Guid, HotkeyAvailability> _availability = [];
     public HotkeyStatus Status(Guid id) => _statuses.GetValueOrDefault(id, HotkeyStatus.Unavailable);
@@ -264,6 +280,16 @@ public sealed class HotkeyService(IHotkeyStore store, IGlobalHotkeyRegistrar reg
         registrar.Clear();
         _statuses.Clear();
         _availability.Clear();
+        if (!ActionsEnabled)
+        {
+            foreach (var binding in _bindings)
+            {
+                _statuses[binding.Id] = HotkeyStatus.Unavailable;
+                _availability[binding.Id] = new(HotkeyAvailabilityKind.RegistrationFailure,
+                    Diagnostic: "Background activity is paused.");
+            }
+            return new([]);
+        }
         var warnings = new List<string>();
         var duplicateGestures = _bindings.GroupBy(HotkeyChord.From)
             .Where(group => group.Count() > 1).SelectMany(group => group).ToHashSet();
@@ -351,7 +377,7 @@ public sealed class HotkeyService(IHotkeyStore store, IGlobalHotkeyRegistrar reg
     private void OnPressed(object? sender, ProfileHotkeyEventArgs args)
     {
         var binding = _bindings.SingleOrDefault(b => b.Id == args.ProfileId);
-        if (!IsCapturing && binding is not null && Status(binding.Id) == HotkeyStatus.Active)
+        if (ActionsEnabled && !IsCapturing && binding is not null && Status(binding.Id) == HotkeyStatus.Active)
             Pressed?.Invoke(this, new(binding.ProfileId, binding.Action));
     }
 

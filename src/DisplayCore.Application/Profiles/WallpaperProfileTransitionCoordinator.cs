@@ -8,8 +8,9 @@ public sealed class WallpaperProfileTransitionCoordinator(
     public void BeginProfileTransition()
     {
         reconciliation.BeginProfileTransition();
-        refresh.RestartConvergence();
+        refresh.RestartConvergence("ProfileTransition", protectionRequested: false);
     }
 
-    public void BeginPostApplyConvergence() => refresh.RestartConvergence();
+    public void BeginPostApplyConvergence() =>
+        refresh.RestartConvergence("ProfilePostApply", protectionRequested: false);
 }

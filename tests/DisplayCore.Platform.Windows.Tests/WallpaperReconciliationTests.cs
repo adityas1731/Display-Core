@@ -36,6 +36,7 @@ public sealed class WallpaperReconciliationTests
         public HashSet<string> Missing = [];
         public int Writes;
         public bool QueryFails, WriteFails, DelayApply, Unmapped, Transient, CanManage = true;
+        public WallpaperDesktopState DesktopState = WallpaperDesktopState.Picture;
         public int TransientWriteFailures;
         public bool FileExists(string path) => !Missing.Contains(path);
         public Task<WallpaperInspection> InspectAsync(IReadOnlyList<DisplayEntry> displays, CancellationToken cancellationToken = default)
@@ -47,9 +48,10 @@ public sealed class WallpaperReconciliationTests
                     : Paths[e.Identity!.Id!.Value] is null ? WallpaperReadState.NoImage : WallpaperReadState.Image,
                 Transient ? null : Paths[e.Identity!.Id!.Value],
                 Transient ? "Transient native monitor enumeration" : "Fixture device relationship",
-                Transient ? "Wallpaper monitor mapping is temporarily unavailable." : null)).ToArray(), "Fill", CanManage));
+                Transient ? "Wallpaper monitor mapping is temporarily unavailable." : null)).ToArray(), "Fill", CanManage,
+                CanManage ? null : $"Windows is managing {DesktopState}.", DesktopState));
         }
-        public Task ApplyAsync(DisplayEntry display, string path, CancellationToken cancellationToken = default)
+        public Task ApplyExplicitAsync(DisplayEntry display, string path, CancellationToken cancellationToken = default)
         {
             Writes++;
             if (TransientWriteFailures > 0)
@@ -104,6 +106,38 @@ public sealed class WallpaperReconciliationTests
     }
 
     [TestMethod]
+    public async Task Correlated_serialless_internal_panel_identity_is_eligible_for_wallpaper_capture()
+    {
+        var evidence = new DisplayIdentityEvidence
+        {
+            Manufacturer = "LEN", Product = "40A6", DeviceInstanceId = "panel-device",
+            ContainerId = "machine-container", EdidHash = "EDID-HASH",
+            HardwareIds = ["MONITOR\\LEN40A6"], IsInternal = true, MonitorPathCorrelated = true
+        };
+        var display = new DetectedDisplay(1, "Internal panel", "panel-path", true, true,
+            new(2560, 1600), new(60, 1), new(0, 0), DisplayOrientation.Landscape,
+            DisplayConnection.Internal, "LEN", "40A6");
+        var connection = new DisplayConnectionEvidence(DisplayConnection.Internal, "panel-path", "adapter-path",
+            "target-luid", "DISPLAY1", 0, 0, 0);
+        var reconciliation = new DisplayIdentityMatcher().Reconcile(
+            [new DisplayObservation(display, evidence, connection)], [], DateTimeOffset.UtcNow);
+        var resolution = reconciliation.Resolutions.Single();
+        var id = resolution.Id!.Value;
+        var entry = new DisplayEntry(display, [])
+        {
+            IdentityEvidence = evidence, ConnectionEvidence = connection, Identity = resolution
+        };
+        var r = new Rig();
+        r.Displays.Entries = [entry];
+        r.Provider.Paths = new() { [id] = @"C:\panel.jpg" };
+
+        await r.Capture();
+
+        Assert.AreEqual(IdentityConfidence.Strong, resolution.Confidence);
+        Assert.AreEqual(@"C:\panel.jpg", r.Store.Items.Single().Path);
+    }
+
+    [TestMethod]
     public async Task Stable_manual_change_captures_new_intent_without_restoring_old_image()
     {
         var r = new Rig(); await r.Capture(); r.Provider.Paths[A] = @"C:\manual.jpg";
@@ -114,17 +148,21 @@ public sealed class WallpaperReconciliationTests
     }
 
     [TestMethod]
-    public async Task Three_displays_disconnect_shuffle_return_and_confirm_independent_assignments()
+    public async Task Three_displays_preserve_cross_display_duplicates_through_disconnect_and_reconnect()
     {
         var r = new Rig(); r.Displays.Entries = [Entry(A), Entry(B, 2), Entry(C, 3)]; await r.Capture();
         r.Displays.Entries = [Entry(A), Entry(C, 3)]; r.Provider.Paths[A] = @"C:\b.jpg";
-        await r.Tick(); await r.Tick(); await r.Tick();
-        Assert.AreEqual(@"C:\a.jpg", r.Provider.Paths[A]); Assert.AreEqual(3, r.Store.Items.Length);
+        for (var i = 0; i < 7; i++) await r.Tick();
+        Assert.AreEqual(@"C:\b.jpg", r.Provider.Paths[A]); Assert.AreEqual(3, r.Store.Items.Length);
+        Assert.AreEqual(@"C:\a.jpg", r.Store.Items.Single(item => item.DisplayId == A).Path,
+            "A path already trusted for another display is not attributable manual intent.");
         r.Provider.Paths[B] = @"C:\wrong.jpg"; r.Displays.Entries = [Entry(C, 9), Entry(B, 8), Entry(A, 7)];
-        await r.Tick(); await r.Tick(); var confirmed = await r.Tick();
-        Assert.AreEqual(@"C:\b.jpg", r.Provider.Paths[B]); Assert.AreEqual(@"C:\c.jpg", r.Provider.Paths[C]);
-        Assert.AreEqual(2, r.Provider.Writes); Assert.AreEqual(3, confirmed.Displays.Count);
-        Assert.IsNotNull(r.Store.Items.Single(a => a.DisplayId == B).LastRestored);
+        DisplaySnapshot confirmed = null!;
+        for (var i = 0; i < 7; i++) confirmed = await r.Tick();
+        Assert.AreEqual(@"C:\wrong.jpg", r.Provider.Paths[B]); Assert.AreEqual(@"C:\c.jpg", r.Provider.Paths[C]);
+        Assert.AreEqual(@"C:\wrong.jpg", r.Store.Items.Single(item => item.DisplayId == B).Path,
+            "A unique stable Picture observation remains eligible for confirmation.");
+        Assert.AreEqual(0, r.Provider.Writes); Assert.AreEqual(3, confirmed.Displays.Count);
     }
 
     [TestMethod]
@@ -135,16 +173,19 @@ public sealed class WallpaperReconciliationTests
     }
 
     [TestMethod]
-    public async Task Changed_topology_ids_protect_saved_wallpaper_and_revalidate_after_settling()
+    public async Task Changed_topology_defers_capture_then_accepts_external_wallpaper_without_mutation()
     {
         var r = new Rig(); await r.Capture();
         r.Displays.Entries = [Entry(A) with { ConnectionEvidence = new(DisplayConnection.DisplayPort, "new-path", "new-adapter", "new-luid", "DISPLAY42", 23, 99, 1) }];
-        r.Provider.Paths[A] = @"C:\wrong.jpg"; await r.Tick(); await r.Tick(); await r.Tick();
-        Assert.AreEqual(@"C:\a.jpg", r.Provider.Paths[A]); Assert.AreEqual(1, r.Provider.Writes);
+        r.Provider.Paths[A] = @"C:\wrong.jpg";
+        for (var i = 0; i < 7; i++) await r.Tick();
+        Assert.AreEqual(@"C:\wrong.jpg", r.Provider.Paths[A]);
+        Assert.AreEqual(@"C:\wrong.jpg", r.Store.Items.Single().Path);
+        Assert.AreEqual(0, r.Provider.Writes);
     }
 
     [TestMethod]
-    public async Task Resume_transient_mapping_is_retried_then_persisted_mismatch_is_restored()
+    public async Task Resume_transient_mapping_is_retried_then_external_state_is_observed()
     {
         var r = new Rig();
         await r.Capture();
@@ -160,12 +201,11 @@ public sealed class WallpaperReconciliationTests
         Assert.AreEqual(0, r.Provider.Writes);
 
         r.Provider.Transient = false;
-        await r.Tick(1);
+        for (var i = 0; i < 12; i++) await r.Tick(1);
 
-        Assert.AreEqual(@"C:\a.jpg", r.Provider.Paths[A]);
-        Assert.AreEqual(1, r.Provider.Writes);
-        Assert.AreEqual(@"C:\a.jpg", r.Store.Items.Single().Path,
-            "The transient Windows wallpaper must never replace persisted intent.");
+        Assert.AreEqual(@"C:\old-windows.jpg", r.Provider.Paths[A]);
+        Assert.AreEqual(0, r.Provider.Writes);
+        Assert.AreEqual(@"C:\old-windows.jpg", r.Store.Items.Single().Path);
     }
 
     [TestMethod]
@@ -187,25 +227,23 @@ public sealed class WallpaperReconciliationTests
     }
 
     [TestMethod]
-    public async Task Transient_mapping_race_does_not_consume_restore_attempt_or_block_later_recovery()
+    public async Task Reconciliation_never_invokes_the_explicit_mutation_boundary()
     {
         var r = new Rig();
         await r.Capture();
         r.Engine = new(r.Displays, r.Provider, r.Store, r.Time, r.Decisions);
         r.Provider.Paths[A] = @"C:\wrong.jpg";
-        r.Provider.TransientWriteFailures = 1;
+        r.Provider.WriteFails = true;
 
-        var first = await r.Tick();
-        var recovered = await r.Tick();
+        for (var i = 0; i < 7; i++) await r.Tick();
 
-        Assert.AreEqual(WallpaperRestoreState.Pending, first.Displays[0].Wallpaper!.RestoreState);
-        Assert.AreEqual(WallpaperRestoreState.Pending, recovered.Displays[0].Wallpaper!.RestoreState);
-        Assert.AreEqual(@"C:\a.jpg", r.Provider.Paths[A]);
-        Assert.AreEqual(2, r.Provider.Writes);
+        Assert.AreEqual(@"C:\wrong.jpg", r.Provider.Paths[A]);
+        Assert.AreEqual(@"C:\wrong.jpg", r.Store.Items.Single().Path);
+        Assert.AreEqual(0, r.Provider.Writes);
     }
 
     [TestMethod]
-    public async Task First_confident_mapping_restores_before_topology_is_settled()
+    public async Task First_confident_mapping_observes_without_restoring_before_topology_is_settled()
     {
         var r = new Rig(); await r.Capture();
         r.Engine = new(r.Displays, r.Provider, r.Store, r.Time, r.Decisions);
@@ -215,13 +253,12 @@ public sealed class WallpaperReconciliationTests
         await r.Tick(0);
         Assert.AreEqual(0, r.Provider.Writes);
         r.Provider.Unmapped = false;
-        var fastPass = await r.Tick(1);
+        for (var i = 0; i < 12; i++) await r.Tick(1);
 
-        Assert.AreEqual(1, r.Provider.Writes);
-        Assert.AreEqual(@"C:\a.jpg", r.Provider.Paths[A]);
-        Assert.AreEqual(WallpaperRestoreState.Pending, fastPass.Displays[0].Wallpaper!.RestoreState);
-        Assert.IsTrue(r.Decisions.Items.Any(item => item.Action == "SetWallpaper call"
-            && item.Reason.Contains("first-pass restore", StringComparison.Ordinal)));
+        Assert.AreEqual(0, r.Provider.Writes);
+        Assert.AreEqual(@"C:\wrong.jpg", r.Provider.Paths[A]);
+        Assert.AreEqual(@"C:\wrong.jpg", r.Store.Items.Single().Path);
+        Assert.IsFalse(r.Decisions.Items.Any(item => item.Action.Contains("SetWallpaper", StringComparison.Ordinal)));
     }
 
     [DataTestMethod]
@@ -239,39 +276,42 @@ public sealed class WallpaperReconciliationTests
     }
 
     [TestMethod]
-    public async Task Missing_file_is_retained_without_attempts_or_silent_replacement()
+    public async Task Missing_stale_file_does_not_override_an_accessible_external_wallpaper()
     {
         var r = new Rig(); await r.Capture(); r.Provider.Missing.Add(@"C:\a.jpg"); r.Provider.Paths[A] = @"C:\other.jpg";
-        for (var i = 0; i < 5; i++) Assert.AreEqual(WallpaperRestoreState.Blocked, (await r.Tick()).Displays[0].Wallpaper!.RestoreState);
-        Assert.AreEqual(0, r.Provider.Writes); Assert.AreEqual(@"C:\a.jpg", r.Store.Items[0].Path);
+        for (var i = 0; i < 7; i++) await r.Tick();
+        Assert.AreEqual(0, r.Provider.Writes); Assert.AreEqual(@"C:\other.jpg", r.Store.Items[0].Path);
     }
 
     [TestMethod]
-    public async Task Query_failure_keeps_discovery_and_recovery_protects_existing_intent()
+    public async Task Query_failure_recovers_into_observation_without_reasserting_old_intent()
     {
         var r = new Rig(); await r.Capture(); r.Provider.QueryFails = true;
         var failed = await r.Tick(); Assert.AreEqual(1, failed.Displays.Count); Assert.IsTrue(failed.Warnings.Any());
         r.Provider.QueryFails = false; r.Provider.Paths[A] = @"C:\wrong.jpg";
-        await r.Capture(); Assert.AreEqual(@"C:\a.jpg", r.Provider.Paths[A]);
+        await r.Capture();
+        Assert.AreEqual(@"C:\wrong.jpg", r.Provider.Paths[A]);
+        Assert.AreEqual(@"C:\wrong.jpg", r.Store.Items.Single().Path);
+        Assert.AreEqual(0, r.Provider.Writes);
     }
 
     [TestMethod]
-    public async Task Failed_apply_attempt_is_not_retried_in_a_loop_or_captured_as_user_intent()
+    public async Task Passive_reconciliation_does_not_enter_an_apply_retry_loop()
     {
         var r = new Rig(); await r.Capture(); r.Engine = new(r.Displays, r.Provider, r.Store, r.Time);
         r.Provider.Paths[A] = @"C:\wrong.jpg"; r.Provider.WriteFails = true; await r.Capture();
         for (var i = 0; i < 8; i++) await r.Tick();
-        Assert.AreEqual(1, r.Provider.Writes); Assert.AreEqual(@"C:\a.jpg", r.Store.Items[0].Path);
+        Assert.AreEqual(0, r.Provider.Writes); Assert.AreEqual(@"C:\wrong.jpg", r.Store.Items[0].Path);
     }
 
     [TestMethod]
-    public async Task Delayed_confirmation_keeps_desired_path_and_writes_only_once()
+    public async Task Repeated_notifications_capture_external_change_without_any_native_write()
     {
         var r = new Rig(); await r.Capture(); r.Engine = new(r.Displays, r.Provider, r.Store, r.Time);
         r.Provider.Paths[A] = @"C:\wrong.jpg"; r.Provider.DelayApply = true; await r.Capture();
         for (var i = 0; i < 5; i++) await r.Tick();
-        Assert.AreEqual(1, r.Provider.Writes); Assert.AreEqual(@"C:\a.jpg", r.Store.Items[0].Path);
-        r.Provider.Paths[A] = @"C:\a.jpg"; Assert.AreEqual(WallpaperRestoreState.Restored, (await r.Tick()).Displays[0].Wallpaper!.RestoreState);
+        Assert.AreEqual(0, r.Provider.Writes); Assert.AreEqual(@"C:\wrong.jpg", r.Store.Items[0].Path);
+        Assert.AreEqual(WallpaperRestoreState.Current, (await r.Tick()).Displays[0].Wallpaper!.RestoreState);
     }
 
     [TestMethod]
@@ -310,37 +350,25 @@ public sealed class WallpaperReconciliationTests
     }
 
     [TestMethod]
-    public async Task Late_common_wallpaper_after_restore_is_never_captured_and_converges_without_a_loop()
+    public async Task Late_common_external_wallpaper_preserves_distinct_per_display_history()
     {
         var r = new Rig();
         r.Displays.Entries = [Entry(A), Entry(B, 2), Entry(C, 3)];
         await r.Capture();
-        var trusted = r.Store.Items.ToDictionary(item => item.DisplayId, item => item.Path);
 
         r.Displays.Entries = [Entry(A), Entry(C, 3)];
         await r.Tick();
         r.Provider.Paths[B] = @"C:\a.jpg";
         r.Provider.Paths[C] = @"C:\a.jpg";
         r.Displays.Entries = [Entry(A, 7), Entry(B, 8), Entry(C, 9)];
-        await r.Tick();
-        await r.Tick();
-        await r.Tick();
+        for (var i = 0; i < 7; i++) await r.Tick();
 
-        // A later Windows callback reports the same common image again.
-        r.Provider.Paths[B] = @"C:\a.jpg";
-        r.Provider.Paths[C] = @"C:\a.jpg";
-        await r.Tick();
-        await r.Tick();
-        await r.Tick();
-
-        CollectionAssert.AreEquivalent(trusted.Select(pair => $"{pair.Key}:{pair.Value}").ToArray(),
-            r.Store.Items.Select(item => $"{item.DisplayId}:{item.Path}").ToArray());
-        Assert.AreEqual(@"C:\b.jpg", r.Provider.Paths[B]);
-        Assert.AreEqual(@"C:\c.jpg", r.Provider.Paths[C]);
-        Assert.AreEqual(4, r.Provider.Writes,
-            "Each actual B/C collapse requires one restore; confirmation callbacks must not write again.");
-        Assert.IsFalse(r.Decisions.Items.Any(item => item.Action == "Capture" && item.CurrentPath == @"C:\a.jpg"
-            && item.DisplayId is not null && item.DisplayId != A));
+        Assert.AreEqual(@"C:\b.jpg", r.Store.Items.Single(item => item.DisplayId == B).Path);
+        Assert.AreEqual(@"C:\c.jpg", r.Store.Items.Single(item => item.DisplayId == C).Path);
+        Assert.AreEqual(@"C:\a.jpg", r.Provider.Paths[B]);
+        Assert.AreEqual(@"C:\a.jpg", r.Provider.Paths[C]);
+        Assert.AreEqual(0, r.Provider.Writes);
+        Assert.IsTrue(r.Decisions.Items.Any(item => item.Action == "Preserve" && item.CurrentPath == @"C:\a.jpg"));
     }
 
     [TestMethod]
@@ -362,7 +390,7 @@ public sealed class WallpaperReconciliationTests
     }
 
     [TestMethod]
-    public async Task Correlated_divergence_does_not_restart_an_unconfirmed_restore_epoch()
+    public async Task Correlated_duplicate_divergence_is_observed_without_corrupting_history()
     {
         var r = new Rig();
         r.Displays.Entries = [Entry(A), Entry(B, 2), Entry(C, 3)];
@@ -374,15 +402,126 @@ public sealed class WallpaperReconciliationTests
 
         for (var i = 0; i < 10; i++) await r.Tick();
 
-        Assert.AreEqual(2, r.Provider.Writes);
+        Assert.AreEqual(0, r.Provider.Writes);
         Assert.AreEqual(@"C:\b.jpg", r.Store.Items.Single(item => item.DisplayId == B).Path);
         Assert.AreEqual(@"C:\c.jpg", r.Store.Items.Single(item => item.DisplayId == C).Path);
     }
 
     [TestMethod]
+    public async Task Profile_transition_duplicate_picture_paths_preserve_existing_assignments()
+    {
+        var r = new Rig();
+        r.Displays.Entries = [Entry(A), Entry(B, 2), Entry(C, 3)];
+        await r.Capture();
+        r.Provider.Paths[B] = r.Provider.Paths[C] = @"C:\a.jpg";
+
+        r.Engine.BeginProfileTransition();
+        for (var i = 0; i < 10; i++) await r.Tick();
+
+        Assert.AreEqual(@"C:\a.jpg", r.Store.Items.Single(item => item.DisplayId == A).Path);
+        Assert.AreEqual(@"C:\b.jpg", r.Store.Items.Single(item => item.DisplayId == B).Path);
+        Assert.AreEqual(@"C:\c.jpg", r.Store.Items.Single(item => item.DisplayId == C).Path);
+        Assert.AreEqual(0, r.Provider.Writes);
+    }
+
+    [TestMethod]
+    public async Task New_display_without_history_can_capture_initial_picture_after_existing_history_is_preserved()
+    {
+        var r = new Rig();
+        await r.Capture();
+        r.Displays.Entries = [Entry(A), Entry(B, 2)];
+
+        for (var i = 0; i < 7; i++) await r.Tick();
+
+        Assert.AreEqual(@"C:\a.jpg", r.Store.Items.Single(item => item.DisplayId == A).Path);
+        Assert.AreEqual(@"C:\b.jpg", r.Store.Items.Single(item => item.DisplayId == B).Path);
+        Assert.AreEqual(0, r.Provider.Writes);
+    }
+
+    [TestMethod]
     public async Task Unsupported_global_mode_is_diagnostic_only()
     {
-        var r = new Rig(); r.Provider.CanManage = false; await r.Capture();
+        var r = new Rig(); r.Provider.CanManage = false; r.Provider.DesktopState = WallpaperDesktopState.Spotlight;
+        await r.Capture();
         Assert.AreEqual(0, r.Store.Items.Length); Assert.AreEqual(0, r.Provider.Writes);
+        Assert.AreEqual(WallpaperRestoreState.ExternallyManaged,
+            (await r.Tick()).Displays.Single().Wallpaper!.RestoreState);
+    }
+
+    [DataTestMethod]
+    [DataRow(WallpaperDesktopState.Slideshow)]
+    [DataRow(WallpaperDesktopState.Spotlight)]
+    public async Task Passive_refresh_preserves_windows_managed_mode_and_stale_history(WallpaperDesktopState desktopState)
+    {
+        var r = new Rig();
+        await r.Capture();
+        var remembered = r.Store.Items.Single().Path;
+        r.Provider.CanManage = false;
+        r.Provider.DesktopState = desktopState;
+        r.Provider.Paths[A] = @"C:\windows-managed.jpg";
+
+        for (var i = 0; i < 12; i++)
+            Assert.AreEqual(WallpaperRestoreState.ExternallyManaged,
+                (await r.Tick()).Displays.Single().Wallpaper!.RestoreState);
+
+        Assert.AreEqual(@"C:\windows-managed.jpg", r.Provider.Paths[A]);
+        Assert.AreEqual(remembered, r.Store.Items.Single().Path);
+        Assert.AreEqual(0, r.Provider.Writes);
+    }
+
+    [TestMethod]
+    public async Task Global_spotlight_mode_never_partially_restores_per_monitor_history()
+    {
+        var r = new Rig();
+        r.Displays.Entries = [Entry(A), Entry(B, 2), Entry(C, 3)];
+        await r.Capture();
+        var remembered = r.Store.Items.ToDictionary(item => item.DisplayId, item => item.Path);
+        r.Provider.CanManage = false;
+        r.Provider.DesktopState = WallpaperDesktopState.Spotlight;
+        r.Provider.Paths[A] = r.Provider.Paths[B] = r.Provider.Paths[C] = @"C:\spotlight.jpg";
+
+        for (var i = 0; i < 12; i++) await r.Tick();
+
+        Assert.AreEqual(0, r.Provider.Writes);
+        CollectionAssert.AreEquivalent(remembered.Select(pair => $"{pair.Key}:{pair.Value}").ToArray(),
+            r.Store.Items.Select(item => $"{item.DisplayId}:{item.Path}").ToArray());
+        Assert.IsTrue(r.Provider.Paths.Values.All(path => path == @"C:\spotlight.jpg"));
+    }
+
+    [DataTestMethod]
+    [DataRow(WallpaperDesktopState.Slideshow)]
+    [DataRow(WallpaperDesktopState.Spotlight)]
+    public async Task Profile_transition_preserves_global_windows_managed_mode(WallpaperDesktopState desktopState)
+    {
+        var r = new Rig();
+        await r.Capture();
+        var remembered = r.Store.Items.Single().Path;
+        r.Provider.CanManage = false;
+        r.Provider.DesktopState = desktopState;
+        r.Provider.Paths[A] = @"C:\windows-managed.jpg";
+
+        r.Engine.BeginProfileTransition();
+        for (var i = 0; i < 8; i++)
+            Assert.AreEqual(WallpaperRestoreState.ExternallyManaged,
+                (await r.Tick()).Displays.Single().Wallpaper!.RestoreState);
+
+        Assert.AreEqual(@"C:\windows-managed.jpg", r.Provider.Paths[A]);
+        Assert.AreEqual(remembered, r.Store.Items.Single().Path,
+            "History is retained but is no longer authority to overwrite Windows.");
+        Assert.AreEqual(0, r.Provider.Writes);
+    }
+
+    [TestMethod]
+    public async Task Explicit_apply_notification_does_not_create_a_passive_restore_loop()
+    {
+        var r = new Rig();
+        await r.Capture();
+        await r.Provider.ApplyExplicitAsync(r.Displays.Entries.Single(), @"C:\explicit.jpg");
+
+        for (var i = 0; i < 10; i++) await r.Tick();
+
+        Assert.AreEqual(1, r.Provider.Writes);
+        Assert.AreEqual(@"C:\explicit.jpg", r.Provider.Paths[A]);
+        Assert.AreEqual(@"C:\explicit.jpg", r.Store.Items.Single().Path);
     }
 }

@@ -5,6 +5,17 @@ namespace DisplayCore.Platform.Windows.Displays;
 
 internal static class DisplayMapper
 {
+    internal static int WindowsDisplayNumber(string? sourceName, int fallback)
+    {
+        const string prefix = @"\\.\DISPLAY";
+        if (!string.IsNullOrWhiteSpace(sourceName)
+            && sourceName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(sourceName[prefix.Length..], out var number)
+            && number > 0)
+            return number;
+        return fallback;
+    }
+
     internal static DisplayOrientation Orientation(uint rotation) => rotation switch
     {
         1 => DisplayOrientation.Landscape,

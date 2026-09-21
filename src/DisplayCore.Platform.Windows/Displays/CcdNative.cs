@@ -14,6 +14,8 @@ internal static class CcdNative
     internal const uint Apply = 0x80;
     internal const uint SaveToDatabase = 0x200;
     internal const uint AllowChanges = 0x400;
+    internal const uint TopologyExtend = 0x4;
+    internal const uint PathPersistIfRequired = 0x800;
     internal const uint VirtualModeAware = 0x8000;
     internal const int InsufficientBuffer = 122;
 
@@ -131,6 +133,10 @@ internal static class CcdNative
     [DllImport("user32.dll")]
     internal static extern int SetDisplayConfig(uint pathCount, [In] PathInfo[] paths,
         uint modeCount, [In] ModeInfo[] modes, uint flags);
+
+    [DllImport("user32.dll", EntryPoint = "SetDisplayConfig")]
+    internal static extern int SetDisplayConfigTopology(uint pathCount, nint paths,
+        uint modeCount, nint modes, uint flags);
 
     [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
     internal static extern int GetSourceName(ref SourceName request);

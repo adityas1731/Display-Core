@@ -16,6 +16,7 @@ public interface ITrayIcon : IDisposable
     event EventHandler? OpenRequested;
     event EventHandler? ExitRequested;
     event EventHandler? StartupToggleRequested;
+    event EventHandler? RestoreDisplaysRequested;
     event EventHandler<TrayProfileEventArgs>? ProfileRequested;
     void Update(TrayState state);
     void ShowNotification(string title, string message, UserNotificationSeverity severity);
