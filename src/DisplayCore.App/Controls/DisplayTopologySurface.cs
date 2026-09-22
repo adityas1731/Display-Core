@@ -25,6 +25,7 @@ public sealed class DisplayTopologySurface : Canvas
     private IReadOnlyList<NormalizedDisplayTile> _layout = [];
     private readonly List<TileVisual> _visuals = [];
     private readonly DisplayLayoutDragSession _drag = new();
+    private IReadOnlyList<DisplayLayoutRectangle> _dragBaseline = [];
     private double _layoutUnit = 1;
     private double _dragUnit = 1;
 
@@ -368,6 +369,13 @@ public sealed class DisplayTopologySurface : Canvas
         var point = args.GetCurrentPoint(this).Position;
         _drag.Begin(identity, _model.Displays.Single(display => display.Identity == identity).Position,
             point.X, point.Y);
+        _dragBaseline = _model.Displays.Where(display => display.Identity is not null)
+            .Select(display =>
+            {
+                var size = DisplayLayoutGeometry.LogicalSize(display.Resolution, display.Orientation);
+                return new DisplayLayoutRectangle(display.Identity!.Value, display.Position.X,
+                    display.Position.Y, size.Width, size.Height);
+            }).ToArray();
         _dragUnit = _layoutUnit;
         ((UIElement)sender).CapturePointer(args.Pointer);
         Render();
@@ -394,7 +402,14 @@ public sealed class DisplayTopologySurface : Canvas
             });
         var snapped = DisplayLayoutGeometry.Snap(candidate, others,
             Math.Max(1, (int)Math.Ceiling(DragSnapZone / _dragUnit)));
-        _model.MovePending(identity, snapped);
+        var next = _dragBaseline.ToDictionary(item => item.DisplayId,
+            item => item.DisplayId == identity
+                ? snapped
+                : new DesktopPosition(item.X, item.Y));
+        if (DisplayLayoutGeometry.TryReflowInsertion(identity, _drag.Origin, snapped,
+                _dragBaseline, out var reflowed))
+            next = reflowed.ToDictionary(item => item.Key, item => item.Value);
+        _model.SetPendingPositions(next);
         // Candidate coordinates remain native and pointer-derived. Recompute only the
         // preview camera so an expanding topology can pan instead of clipping at the
         // bounds that existed when the drag began.

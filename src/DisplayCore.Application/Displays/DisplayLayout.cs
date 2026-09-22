@@ -259,6 +259,56 @@ public readonly record struct DisplayTopologyViewportTransform(
 
 public static class DisplayLayoutGeometry
 {
+    public static bool TryReflowInsertion(
+        DisplayIdentity movingId,
+        DesktopPosition dragOrigin,
+        DesktopPosition candidatePosition,
+        IEnumerable<DisplayLayoutRectangle> baseline,
+        out IReadOnlyDictionary<DisplayIdentity, DesktopPosition> positions)
+    {
+        var items = baseline.ToArray();
+        positions = new Dictionary<DisplayIdentity, DesktopPosition>();
+        var moving = items.SingleOrDefault(item => item.DisplayId == movingId);
+        if (moving.DisplayId != movingId || items.Length < 2) return false;
+
+        var horizontal = Math.Abs((long)candidatePosition.X - dragOrigin.X)
+            >= Math.Abs((long)candidatePosition.Y - dragOrigin.Y);
+        var originalOrder = OrderForAxis(items, horizontal).ToArray();
+        var originalIndex = Array.FindIndex(originalOrder, item => item.DisplayId == movingId);
+        var candidate = moving with { X = candidatePosition.X, Y = candidatePosition.Y };
+        var others = items.Where(item => item.DisplayId != movingId).ToArray();
+        var candidateCenter = AxisCenter(candidate, horizontal);
+        var insertionIndex = others.Count(item => AxisCenter(item, horizontal) < candidateCenter);
+        if (insertionIndex == originalIndex) return false;
+
+        var reordered = OrderForAxis(others, horizontal).ToList();
+        reordered.Insert(insertionIndex, candidate);
+        var cursor = horizontal ? items.Min(item => item.X) : items.Min(item => item.Y);
+        var result = new List<DisplayLayoutRectangle>(items.Length);
+        foreach (var item in reordered)
+        {
+            var placed = horizontal
+                ? item with { X = cursor, Y = item.DisplayId == movingId ? candidatePosition.Y : item.Y }
+                : item with { X = item.DisplayId == movingId ? candidatePosition.X : item.X, Y = cursor };
+            result.Add(placed);
+            cursor += horizontal ? item.Width : item.Height;
+        }
+
+        if (HasOverlaps(result) || !IsContiguous(result)) return false;
+        positions = result.ToDictionary(item => item.DisplayId,
+            item => new DesktopPosition(item.X, item.Y));
+        return true;
+    }
+
+    private static IOrderedEnumerable<DisplayLayoutRectangle> OrderForAxis(
+        IEnumerable<DisplayLayoutRectangle> rectangles, bool horizontal) => horizontal
+        ? rectangles.OrderBy(item => item.X).ThenBy(item => item.Y).ThenBy(item => item.DisplayId.Value)
+        : rectangles.OrderBy(item => item.Y).ThenBy(item => item.X).ThenBy(item => item.DisplayId.Value);
+
+    private static double AxisCenter(DisplayLayoutRectangle rectangle, bool horizontal) => horizontal
+        ? rectangle.X + rectangle.Width / 2d
+        : rectangle.Y + rectangle.Height / 2d;
+
     public static DesktopPosition ApplyUiDelta(DesktopPosition origin,
         double deltaX, double deltaY, double uiUnitsPerDesktopPixel)
     {

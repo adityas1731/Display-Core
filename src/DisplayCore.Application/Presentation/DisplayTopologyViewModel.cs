@@ -157,6 +157,18 @@ public sealed class DisplayTopologyViewModel
         return true;
     }
 
+    public void SetPendingPositions(IReadOnlyDictionary<DisplayIdentity, DesktopPosition> positions)
+    {
+        ArgumentNullException.ThrowIfNull(positions);
+        foreach (var display in _discovered)
+        {
+            if (display.Identity is not { } identity || !positions.TryGetValue(identity, out var position))
+                continue;
+            if (position == display.Position) _pendingPositions.Remove(identity);
+            else _pendingPositions[identity] = position;
+        }
+    }
+
     public bool SetPendingPrimary(DisplayIdentity identity)
     {
         var display = _discovered.SingleOrDefault(item => item.Identity == identity);

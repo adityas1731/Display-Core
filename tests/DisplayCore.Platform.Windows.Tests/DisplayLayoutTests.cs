@@ -225,6 +225,68 @@ public sealed class DisplayLayoutTests
     }
 
     [TestMethod]
+    public void Reflow_moves_middle_display_to_far_left_and_compacts_neighbours()
+    {
+        var one = Id(); var two = Id(); var three = Id();
+        var baseline = new[] { new DisplayLayoutRectangle(one, 0, 0, 1920, 1080),
+            new(two, 1920, 0, 1920, 1080), new(three, 3840, 0, 1920, 1080) };
+
+        Assert.IsTrue(DisplayLayoutGeometry.TryReflowInsertion(two, new(1920, 0),
+            new(-1920, 0), baseline, out var result));
+        Assert.AreEqual(new DesktopPosition(0, 0), result[two]);
+        Assert.AreEqual(new DesktopPosition(1920, 0), result[one]);
+        Assert.AreEqual(new DesktopPosition(3840, 0), result[three]);
+    }
+
+    [TestMethod]
+    public void Reflow_moves_middle_display_to_far_right_and_compacts_neighbours()
+    {
+        var one = Id(); var two = Id(); var three = Id();
+        var baseline = new[] { new DisplayLayoutRectangle(one, -1920, 0, 1920, 1080),
+            new(two, 0, 0, 1920, 1080), new(three, 1920, 0, 1920, 1080) };
+
+        Assert.IsTrue(DisplayLayoutGeometry.TryReflowInsertion(two, new(0, 0),
+            new(3840, 0), baseline, out var result));
+        Assert.AreEqual(new DesktopPosition(-1920, 0), result[one]);
+        Assert.AreEqual(new DesktopPosition(0, 0), result[three]);
+        Assert.AreEqual(new DesktopPosition(1920, 0), result[two]);
+    }
+
+    [TestMethod]
+    public void Reflow_is_identity_based_and_does_not_depend_on_primary_display()
+    {
+        var primary = Id(); var middle = Id(); var end = Id();
+        var baseline = new[] { new DisplayLayoutRectangle(primary, 0, 0, 1920, 1080),
+            new(middle, 1920, 0, 1920, 1080), new(end, 3840, 0, 1920, 1080) };
+
+        Assert.IsTrue(DisplayLayoutGeometry.TryReflowInsertion(primary, new(0, 0),
+            new(5760, 0), baseline, out var first));
+        Assert.AreEqual(new DesktopPosition(3840, 0), first[primary]);
+        Assert.IsTrue(DisplayLayoutGeometry.TryReflowInsertion(end, new(3840, 0),
+            new(-1920, 0), baseline, out var second));
+        Assert.AreEqual(new DesktopPosition(0, 0), second[end]);
+    }
+
+    [TestMethod]
+    public void Reflow_supports_vertical_and_mixed_orientation_topologies()
+    {
+        var landscape = Id(); var portrait = Id(); var bottom = Id();
+        var vertical = new[] { new DisplayLayoutRectangle(landscape, -400, -1080, 1920, 1080),
+            new(portrait, 0, 0, 1080, 1920), new(bottom, 0, 1920, 1920, 1080) };
+
+        Assert.IsTrue(DisplayLayoutGeometry.TryReflowInsertion(bottom, new(0, 1920),
+            new(0, -3000), vertical, out var result));
+        Assert.AreEqual(new DesktopPosition(0, -1080), result[bottom]);
+        Assert.AreEqual(new DesktopPosition(-400, 0), result[landscape]);
+        Assert.AreEqual(new DesktopPosition(0, 1080), result[portrait]);
+        Assert.IsTrue(DisplayLayoutGeometry.IsContiguous(vertical.Select(item => item with
+        {
+            X = result[item.DisplayId].X,
+            Y = result[item.DisplayId].Y
+        })));
+    }
+
+    [TestMethod]
     public void Geometry_rejects_overlap_and_disconnected_islands()
     {
         var a = Id(); var b = Id();
