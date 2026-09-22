@@ -341,6 +341,12 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <Style x:Key="DisplayCorePendingApplyButtonStyle" TargetType="Button"
+           BasedOn="{StaticResource DisplayCoreSecondaryButtonStyle}">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextTertiaryBrush}" />
+    </Style>
     <Style x:Key="DisplayCorePrimaryActionButtonStyle" TargetType="Button"
            BasedOn="{StaticResource DisplayCoreSecondaryButtonStyle}">
         <Setter Property="Template">

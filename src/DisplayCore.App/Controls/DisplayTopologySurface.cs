@@ -16,6 +16,7 @@ public sealed class DisplayTopologySurface : Canvas
     private const double MetadataHeight = 58;
     private const double SafeInset = 4;
     private const double TopologyOuterMargin = 28;
+    private const double DragSnapZone = 18;
     private const double MonitorGap = 2;
     private const double NumberBadgeAreaHeight = 32;
     private DisplayTopologyViewModel? _model;
@@ -392,7 +393,7 @@ public sealed class DisplayTopologySurface : Canvas
                     otherSize.Width, otherSize.Height);
             });
         var snapped = DisplayLayoutGeometry.Snap(candidate, others,
-            Math.Max(1, (int)Math.Ceiling(14 / _dragUnit)));
+            Math.Max(1, (int)Math.Ceiling(DragSnapZone / _dragUnit)));
         _model.MovePending(identity, snapped);
         // Candidate coordinates remain native and pointer-derived. Recompute only the
         // preview camera so an expanding topology can pan instead of clipping at the

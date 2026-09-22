@@ -203,15 +203,25 @@
                   LineHeight="24" MinHeight="25" Padding="0,0,0,2"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-       <TextBlock x:Name="DisplayLayoutChangedStatus" Text="Layout changed"
-                  Visibility="Collapsed" VerticalAlignment="Center" Margin="0,0,4,0"
-                  Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+       <StackPanel x:Name="DisplayLayoutChangedStatus" Orientation="Horizontal" Spacing="6"
+                   Visibility="Collapsed" VerticalAlignment="Center" Margin="0,0,4,0">
+        <Ellipse x:Name="DisplayLayoutReadyDot" Width="6" Height="6"
+                 Fill="{ThemeResource DisplayCoreAccentBrush}" VerticalAlignment="Center"/>
+        <TextBlock x:Name="DisplayLayoutStatusText" Text="Layout ready"
+                   VerticalAlignment="Center" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+       </StackPanel>
        <Button x:Name="RenameDisplayButton" Content="Rename" Click="EditAliasClicked"
                IsEnabled="False" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/>
        <Button x:Name="ResetDisplayLayoutButton" Content="Reset" Click="ResetDisplayLayoutClicked"
                IsEnabled="False" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/>
-       <Button x:Name="ApplyDisplayLayoutButton" Content="Apply layout" Click="ApplyDisplayLayoutClicked"
-               IsEnabled="False" Style="{StaticResource AccentButtonStyle}"/>
+       <Button x:Name="ApplyDisplayLayoutButton" Click="ApplyDisplayLayoutClicked"
+               IsEnabled="False" Style="{StaticResource DisplayCorePendingApplyButtonStyle}">
+        <StackPanel Orientation="Horizontal" Spacing="7">
+         <ProgressRing x:Name="ApplyDisplayLayoutProgress" Width="14" Height="14"
+                       IsActive="False" Visibility="Collapsed"/>
+         <TextBlock x:Name="ApplyDisplayLayoutText" Text="Apply layout"/>
+        </StackPanel>
+       </Button>
       </StackPanel>
      </Grid>
      <InfoBar x:Name="DisplayLayoutNotice" IsOpen="False" IsClosable="True" Severity="Informational"/>

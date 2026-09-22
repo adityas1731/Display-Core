@@ -577,9 +577,20 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         DisplaysTopology.IsInteractive = identitiesAvailable && !_applyingDisplayLayout;
         RenameDisplayButton.IsEnabled = !_applyingDisplayLayout && _topology.SelectedIdentity is not null;
         ResetDisplayLayoutButton.IsEnabled = !_applyingDisplayLayout && _topology.HasPendingChanges;
-        ApplyDisplayLayoutButton.IsEnabled = !_applyingDisplayLayout && _topology.CanApplyPendingLayout;
+        var layoutReady = _topology.CanApplyPendingLayout;
+        ApplyDisplayLayoutButton.IsEnabled = !_applyingDisplayLayout && layoutReady;
+        ApplyDisplayLayoutButton.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources[
+            layoutReady || _applyingDisplayLayout
+                ? "AccentButtonStyle"
+                : "DisplayCorePendingApplyButtonStyle"];
+        ApplyDisplayLayoutText.Text = _applyingDisplayLayout ? "Applying…" : "Apply layout";
+        ApplyDisplayLayoutProgress.IsActive = _applyingDisplayLayout;
+        ApplyDisplayLayoutProgress.Visibility = _applyingDisplayLayout
+            ? Visibility.Visible : Visibility.Collapsed;
         DisplayLayoutChangedStatus.Visibility = _topology.HasPendingChanges
             ? Visibility.Visible : Visibility.Collapsed;
+        DisplayLayoutReadyDot.Visibility = layoutReady ? Visibility.Visible : Visibility.Collapsed;
+        DisplayLayoutStatusText.Text = layoutReady ? "Ready to apply" : "Keep displays touching";
         if (_topology.SelectedDisplay is { } selected)
         {
             var primaryPending = selected.Identity is { } selectedId
