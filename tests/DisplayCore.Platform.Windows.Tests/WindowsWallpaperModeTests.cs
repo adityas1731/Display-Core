@@ -54,8 +54,10 @@ public sealed class WindowsWallpaperModeTests
     public void Explicit_apply_requires_static_mode_and_matching_readback_after_set()
     {
         var stillSlideshow = new WallpaperApi { Status = 3, Position = WallpaperPosition.Fill };
-        Assert.ThrowsException<WallpaperException>(() => WindowsWallpaperProvider.ApplyAndVerify(stillSlideshow,
-            WindowsWallpaperProvider.ReadMode(stillSlideshow), "monitor", null, @"C:\new.jpg"));
+        var modeFailure = Assert.ThrowsException<WallpaperModeException>(() =>
+            WindowsWallpaperProvider.ApplyAndVerify(stillSlideshow,
+                WindowsWallpaperProvider.ReadMode(stillSlideshow), "monitor", null, @"C:\new.jpg"));
+        Assert.AreEqual(WallpaperDesktopState.Slideshow, modeFailure.DesktopState);
 
         var mismatch = new WallpaperApi
         {

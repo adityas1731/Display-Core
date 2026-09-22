@@ -71,7 +71,7 @@ public sealed class DisplayLayoutTests
     }
 
     [TestMethod]
-    public void Non_overlapping_displays_can_be_positioned_freely_without_forced_contact()
+    public void Disconnected_preview_remains_local_but_cannot_be_applied()
     {
         var first = Id(); var second = Id();
         var model = new DisplayTopologyViewModel();
@@ -79,8 +79,8 @@ public sealed class DisplayLayoutTests
 
         model.MovePending(second, new(5000, -700));
 
-        Assert.IsTrue(model.IsPendingLayoutValid);
-        Assert.IsTrue(model.CanApplyPendingLayout);
+        Assert.IsFalse(model.IsPendingLayoutValid);
+        Assert.IsFalse(model.CanApplyPendingLayout);
         Assert.AreEqual(new DesktopPosition(5000, -700),
             model.Displays.Single(display => display.Identity == second).Position);
     }
@@ -142,6 +142,29 @@ public sealed class DisplayLayoutTests
         var snapped = DisplayLayoutGeometry.Snap(new(b, 1914, 7, 1920, 1080),
             [new(a, 0, 0, 1920, 1080)], 10);
         Assert.AreEqual(new DesktopPosition(1920, 0), snapped);
+    }
+
+    [TestMethod]
+    public void Geometry_snaps_near_edges_to_exact_native_contiguity_and_preserves_parallel_offset()
+    {
+        var moving = Id(); var primary = Id();
+        var snapped = DisplayLayoutGeometry.SnapAdjacentEdge(
+            new(moving, -1954, -39, 1920, 1080),
+            [new(primary, 0, 0, 1920, 1080)], 64);
+
+        Assert.AreEqual(new DesktopPosition(-1920, -39), snapped);
+    }
+
+    [TestMethod]
+    public void Geometry_snaps_top_bottom_portrait_and_negative_edges_but_not_when_dragged_away()
+    {
+        var moving = Id(); var other = Id();
+        Assert.AreEqual(new DesktopPosition(-200, -1920), DisplayLayoutGeometry.SnapAdjacentEdge(
+            new(moving, -200, -1950, 1080, 1920), [new(other, 0, 0, 1920, 1080)], 40));
+        Assert.AreEqual(new DesktopPosition(1920, 240), DisplayLayoutGeometry.SnapAdjacentEdge(
+            new(moving, 1950, 240, 1080, 1920), [new(other, 0, 0, 1920, 1080)], 40));
+        Assert.AreEqual(new DesktopPosition(2100, 240), DisplayLayoutGeometry.SnapAdjacentEdge(
+            new(moving, 2100, 240, 1080, 1920), [new(other, 0, 0, 1920, 1080)], 40));
     }
 
     [TestMethod]
@@ -268,6 +291,22 @@ public sealed class DisplayLayoutTests
             applier.Profile.Displays.Single(target => target.DisplayId == second).Resolution);
         Assert.AreEqual(1, transitions.Started);
         Assert.AreEqual(1, transitions.Finished);
+    }
+
+    [TestMethod]
+    public async Task Layout_service_canonicalizes_small_native_gap_before_apply_without_weakening_verification()
+    {
+        var primary = Id(); var secondary = Id();
+        var snapshot = Snapshot(Entry(primary, 0, 0, primary: true), Entry(secondary, -1920, -39));
+        var applier = new Applier();
+        var service = new DisplayLayoutService(new Provider(snapshot), applier, new Transitions());
+        var request = Request(snapshot, (secondary, new DesktopPosition(-1954, -39)));
+
+        var result = await service.ApplyAsync(request);
+
+        Assert.IsTrue(result.Succeeded);
+        Assert.AreEqual(new DesktopPosition(-1920, -39),
+            applier.Profile!.Displays.Single(target => target.DisplayId == secondary).Position);
     }
 
     [TestMethod]

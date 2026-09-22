@@ -397,7 +397,7 @@ public sealed class DisplayTopologySurface : Canvas
                     otherSize.Width, otherSize.Height);
             });
         var snapped = DisplayLayoutGeometry.Snap(candidate, others,
-            Math.Max(1, (int)Math.Ceiling(7 / _dragUnit)));
+            Math.Max(1, (int)Math.Ceiling(14 / _dragUnit)));
         _model.MovePending(identity, snapped);
         // Keep the viewport transform fixed while captured so the tile follows the
         // pointer instead of re-scaling the entire desktop on every movement.

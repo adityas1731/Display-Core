@@ -481,6 +481,29 @@ public sealed class WallpaperLibraryTests
     }
 
     [TestMethod]
+    public async Task Slideshow_apply_failure_explains_how_to_enable_picture_mode()
+    {
+        var image = Image(@"C:\Images\selected.jpg");
+        var files = new FakeCatalog();
+        files.Add(image.Path, image.Width, image.Height);
+        var snapshot = Snapshot(Entry(DisplayId));
+        var provider = new FakeWallpaperProvider([])
+        {
+            ApplyFailure = new WallpaperModeException(WallpaperDesktopState.Slideshow,
+                "Slideshow is managing the background.")
+        };
+        var service = new WallpaperApplyService(new FakeDisplays(snapshot), provider,
+            new FakeAssignmentStore([]), files);
+
+        var result = await service.ApplyAsync(DisplayId, image, snapshot);
+
+        Assert.IsFalse(result.Succeeded);
+        StringAssert.Contains(result.Message, "Slideshow");
+        StringAssert.Contains(result.Message, "Background settings");
+        StringAssert.Contains(result.Message, "Picture");
+    }
+
+    [TestMethod]
     public async Task Multi_display_apply_verifies_every_target_and_reports_partial_failure()
     {
         var secondId = DisplayIdentity.Create();

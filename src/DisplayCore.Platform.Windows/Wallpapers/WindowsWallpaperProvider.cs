@@ -114,8 +114,7 @@ public sealed class WindowsWallpaperProvider : IWallpaperProvider
         // lag the native operation briefly and is used for observation/Spotlight detection, not write confirmation.
         var after = ReadMode(desktop);
         if (!after.CanManage)
-            throw new WallpaperException(
-                $"Windows accepted the explicit wallpaper request but did not enter a manageable static Picture state; {after.Description}.");
+            throw ModeUnavailable(after);
         var read = desktop.GetWallpaper(monitorId, out var pointer);
         var confirmed = TakeString(read, pointer, "GetWallpaper");
         if (!string.Equals(confirmed, requestedPath, StringComparison.OrdinalIgnoreCase))

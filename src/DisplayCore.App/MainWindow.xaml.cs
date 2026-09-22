@@ -496,7 +496,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
 
     private void InvalidDisplayLayoutRejected(object sender, EventArgs args) =>
         SetDisplayLayoutNotice("That position can't be used",
-            "Displays can't overlap. Place this display in an empty area and try again.",
+            "Displays can't overlap or be separated. Place this display against another display and try again.",
             InfoBarSeverity.Warning);
 
     private void ResetDisplayLayoutClicked(object sender, RoutedEventArgs args)

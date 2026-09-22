@@ -343,10 +343,17 @@ public sealed class WallpaperApplyService(IDisplayProvider displays, IWallpaperP
             try { await wallpapers.ApplyExplicitAsync(target, image.Path, cancellationToken); }
             catch (WallpaperTransientException)
             { return new(false, "Wallpaper control is temporarily unavailable for that display. Try again in a moment."); }
-            catch (WallpaperModeException exception) when (exception.DesktopState == WallpaperDesktopState.Spotlight)
+            catch (WallpaperModeException exception)
             {
-                return new(false,
-                    "Windows Spotlight is selected in Background settings. Change it to Picture, then try again.");
+                var mode = exception.DesktopState switch
+                {
+                    WallpaperDesktopState.Slideshow => "Slideshow",
+                    WallpaperDesktopState.Spotlight => "Windows Spotlight",
+                    WallpaperDesktopState.SolidColor => "Solid color",
+                    WallpaperDesktopState.Span => "Span",
+                    _ => "Another Windows background mode"
+                };
+                return new(false, $"{mode} is selected in Background settings. Change it to Picture, then try again.");
             }
             catch (WallpaperException) { return new(false, "Windows couldn't apply the wallpaper to that display."); }
 

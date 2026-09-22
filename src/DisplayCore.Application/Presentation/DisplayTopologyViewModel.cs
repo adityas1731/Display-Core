@@ -47,7 +47,8 @@ public sealed class DisplayTopologyViewModel
     public bool CanApplyPendingLayout => HasPendingChanges && Displays.All(display => display.Identity is not null)
         && IsPendingLayoutValid;
     public bool ExposePendingLayoutEditing => _discovered.Length > 0;
-    public bool IsPendingLayoutValid => !DisplayLayoutGeometry.HasOverlaps(LayoutRectangles(Displays));
+    public bool IsPendingLayoutValid => !DisplayLayoutGeometry.HasOverlaps(LayoutRectangles(Displays))
+        && DisplayLayoutGeometry.IsContiguous(LayoutRectangles(Displays));
     public IReadOnlyList<string> Warnings => Array.AsReadOnly(_warnings);
     public IReadOnlyList<KnownDisplayPresentation> KnownDisplays => Array.AsReadOnly(_known);
     public IReadOnlyList<DisplayPresentation> DiscoveredDisplays => Array.AsReadOnly(_discovered);

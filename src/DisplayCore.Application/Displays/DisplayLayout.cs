@@ -51,6 +51,7 @@ public sealed class DisplayLayoutService(
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            request = CanonicalizeNearAdjacentEdges(request, 64);
             var preflight = ValidateRequest(request);
             if (preflight.Count > 0)
                 return Finish(transactionId, BeforeMutation(ProfileApplyStatus.FailedBeforeMutation, preflight));
@@ -129,7 +130,27 @@ public sealed class DisplayLayoutService(
             errors.Add("Every display must have a trusted persistent identity.");
         if (DisplayLayoutGeometry.HasOverlaps(request.Displays.Select(ToRectangle)))
             errors.Add("Displays cannot overlap.");
+        else if (!DisplayLayoutGeometry.IsContiguous(request.Displays.Select(ToRectangle)))
+            errors.Add("Every display must touch the rest of the desktop.");
         return errors;
+    }
+
+    private static DisplayLayoutRequest CanonicalizeNearAdjacentEdges(DisplayLayoutRequest request,
+        int threshold)
+    {
+        if (request.Displays.Count < 2) return request;
+        var targets = request.Displays.ToArray();
+        var anchor = Array.FindIndex(targets, target => target.Primary);
+        for (var offset = 1; offset < targets.Length; offset++)
+        {
+            var index = (Math.Max(anchor, 0) + offset) % targets.Length;
+            var target = targets[index];
+            var rectangle = ToRectangle(target);
+            var others = targets.Where((_, candidate) => candidate != index).Select(ToRectangle);
+            var position = DisplayLayoutGeometry.SnapAdjacentEdge(rectangle, others, threshold);
+            targets[index] = target with { RequestedPosition = position };
+        }
+        return new(targets);
     }
 
     private static DisplayLayoutRectangle ToRectangle(DisplayLayoutTarget target)
@@ -261,6 +282,41 @@ public static class DisplayLayoutGeometry
             }
         }
         return new(x, y);
+    }
+
+    public static DesktopPosition SnapAdjacentEdge(DisplayLayoutRectangle moving,
+        IEnumerable<DisplayLayoutRectangle> others, int threshold)
+    {
+        var bestDistance = threshold + 1;
+        var position = new DesktopPosition(moving.X, moving.Y);
+        foreach (var other in others)
+        {
+            var verticalOverlap = Math.Min(moving.Bottom, other.Bottom) - Math.Max(moving.Y, other.Y);
+            if (verticalOverlap > 0)
+            {
+                foreach (var x in new[] { other.X - moving.Width, other.Right })
+                {
+                    var distance = Math.Abs(x - moving.X);
+                    if (distance <= threshold && distance < bestDistance)
+                    {
+                        position = new(x, moving.Y);
+                        bestDistance = distance;
+                    }
+                }
+            }
+            var horizontalOverlap = Math.Min(moving.Right, other.Right) - Math.Max(moving.X, other.X);
+            if (horizontalOverlap <= 0) continue;
+            foreach (var y in new[] { other.Y - moving.Height, other.Bottom })
+            {
+                var distance = Math.Abs(y - moving.Y);
+                if (distance <= threshold && distance < bestDistance)
+                {
+                    position = new(moving.X, y);
+                    bestDistance = distance;
+                }
+            }
+        }
+        return position;
     }
 
     private static bool Touches(DisplayLayoutRectangle left, DisplayLayoutRectangle right)
