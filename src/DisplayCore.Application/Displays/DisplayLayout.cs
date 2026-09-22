@@ -210,6 +210,53 @@ public readonly record struct DisplayLayoutRectangle(DisplayIdentity DisplayId,
     public int Bottom => Y + Height;
 }
 
+/// <summary>
+/// Maps signed native desktop coordinates into a bounded preview viewport without
+/// changing the candidate topology. A preferred scale keeps active drags stable;
+/// it is reduced only when the expanded topology can no longer fit.
+/// </summary>
+public readonly record struct DisplayTopologyViewportTransform(
+    double Scale, double OriginX, double OriginY)
+{
+    public static DisplayTopologyViewportTransform Create(
+        IEnumerable<DisplayLayoutRectangle> rectangles,
+        double viewportWidth,
+        double viewportHeight,
+        double outerMargin,
+        double? preferredScale = null)
+    {
+        var items = rectangles.ToArray();
+        if (items.Length == 0) return new(1, outerMargin, outerMargin);
+        if (!double.IsFinite(viewportWidth) || viewportWidth <= 0)
+            throw new ArgumentOutOfRangeException(nameof(viewportWidth));
+        if (!double.IsFinite(viewportHeight) || viewportHeight <= 0)
+            throw new ArgumentOutOfRangeException(nameof(viewportHeight));
+        if (!double.IsFinite(outerMargin) || outerMargin < 0)
+            throw new ArgumentOutOfRangeException(nameof(outerMargin));
+
+        var minX = items.Min(item => (double)item.X);
+        var minY = items.Min(item => (double)item.Y);
+        var maxX = items.Max(item => (double)item.Right);
+        var maxY = items.Max(item => (double)item.Bottom);
+        var topologyWidth = Math.Max(1, maxX - minX);
+        var topologyHeight = Math.Max(1, maxY - minY);
+        var contentWidth = Math.Max(1, viewportWidth - outerMargin * 2);
+        var contentHeight = Math.Max(1, viewportHeight - outerMargin * 2);
+        var fitScale = Math.Min(contentWidth / topologyWidth, contentHeight / topologyHeight);
+        var scale = preferredScale is > 0 and var requested && double.IsFinite(requested)
+            ? Math.Min(requested, fitScale)
+            : fitScale;
+        scale = Math.Max(scale, 0.000001);
+
+        var originX = outerMargin + (contentWidth - topologyWidth * scale) / 2 - minX * scale;
+        var originY = outerMargin + (contentHeight - topologyHeight * scale) / 2 - minY * scale;
+        return new(scale, originX, originY);
+    }
+
+    public (double X, double Y) ToPreview(DesktopPosition position) =>
+        (OriginX + position.X * Scale, OriginY + position.Y * Scale);
+}
+
 public static class DisplayLayoutGeometry
 {
     public static DesktopPosition ApplyUiDelta(DesktopPosition origin,

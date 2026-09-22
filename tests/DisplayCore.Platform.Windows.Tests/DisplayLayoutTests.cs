@@ -126,6 +126,105 @@ public sealed class DisplayLayoutTests
     }
 
     [TestMethod]
+    public void Viewport_recenters_negative_and_reordered_native_topologies_without_mutation()
+    {
+        var left = Id(); var right = Id();
+        var before = new[]
+        {
+            new DisplayLayoutRectangle(left, -1920, 0, 1920, 1080),
+            new DisplayLayoutRectangle(right, 0, 0, 1920, 1080)
+        };
+        var after = new[]
+        {
+            new DisplayLayoutRectangle(left, 1920, 0, 1920, 1080),
+            new DisplayLayoutRectangle(right, 0, 0, 1920, 1080)
+        };
+
+        var first = DisplayTopologyViewportTransform.Create(before, 1000, 400, 28);
+        var second = DisplayTopologyViewportTransform.Create(after, 1000, 400, 28);
+
+        Assert.AreEqual(28, first.ToPreview(new(-1920, 0)).X, .001);
+        Assert.AreEqual(28, second.ToPreview(new(0, 0)).X, .001);
+        Assert.AreEqual(-1920, before[0].X);
+        Assert.AreEqual(1920, after[0].X);
+    }
+
+    [TestMethod]
+    public void Viewport_expands_in_every_direction_and_keeps_full_topology_inside_margin()
+    {
+        var a = Id(); var b = Id(); var c = Id();
+        var topology = new[]
+        {
+            new DisplayLayoutRectangle(a, -1920, -1080, 1920, 1080),
+            new DisplayLayoutRectangle(b, 0, 0, 1920, 1080),
+            new DisplayLayoutRectangle(c, 1920, 1080, 1920, 1080)
+        };
+
+        var viewport = DisplayTopologyViewportTransform.Create(topology, 1200, 700, 28, .2);
+        foreach (var display in topology)
+        {
+            var topLeft = viewport.ToPreview(new(display.X, display.Y));
+            Assert.IsTrue(topLeft.X >= 28 - .001);
+            Assert.IsTrue(topLeft.Y >= 28 - .001);
+            Assert.IsTrue(topLeft.X + display.Width * viewport.Scale <= 1200 - 28 + .001);
+            Assert.IsTrue(topLeft.Y + display.Height * viewport.Scale <= 700 - 28 + .001);
+        }
+    }
+
+    [TestMethod]
+    public void Viewport_translation_does_not_change_pointer_to_native_mapping_or_snapping()
+    {
+        var moving = Id(); var anchor = Id();
+        var origin = new DesktopPosition(-1920, 0);
+        var expected = DisplayLayoutGeometry.ApplyUiDelta(origin, 768, 0, .2);
+        var before = DisplayTopologyViewportTransform.Create(
+            [new(moving, -1920, 0, 1920, 1080), new(anchor, 0, 0, 1920, 1080)],
+            1000, 400, 28, .2);
+        var after = DisplayTopologyViewportTransform.Create(
+            [new(moving, expected.X, expected.Y, 1920, 1080), new(anchor, 0, 0, 1920, 1080)],
+            1000, 400, 28, .2);
+
+        Assert.AreEqual(new DesktopPosition(1920, 0), expected);
+        Assert.AreNotEqual(before.OriginX, after.OriginX);
+        Assert.AreEqual(new DesktopPosition(1920, 0), DisplayLayoutGeometry.Snap(
+            new(moving, 1914, 0, 1920, 1080), [new(anchor, 0, 0, 1920, 1080)], 14));
+    }
+
+    [TestMethod]
+    public void Preferred_drag_scale_is_kept_until_expanded_topology_requires_fit()
+    {
+        var a = Id(); var b = Id(); var c = Id();
+        var twoDisplays = DisplayTopologyViewportTransform.Create(
+            [new(a, 0, 0, 1920, 1080), new(b, 1920, 0, 1920, 1080)],
+            1400, 600, 28, .2);
+        var threeDisplays = DisplayTopologyViewportTransform.Create(
+            [new(a, 0, 0, 1920, 1080), new(b, 1920, 0, 1920, 1080),
+             new(c, 3840, 0, 1920, 1080)], 1400, 600, 28, .2);
+
+        Assert.AreEqual(.2, twoDisplays.Scale, .000001);
+        Assert.AreEqual(.2, threeDisplays.Scale, .000001);
+    }
+
+    [TestMethod]
+    public void Three_display_reorder_has_no_original_viewport_clamp_and_remains_fully_visible()
+    {
+        var left = Id(); var center = Id(); var moving = Id();
+        var candidate = new[]
+        {
+            new DisplayLayoutRectangle(left, 0, 0, 1920, 1080),
+            new DisplayLayoutRectangle(center, 1920, 0, 1920, 1080),
+            new DisplayLayoutRectangle(moving, 3840, 0, 1920, 1080)
+        };
+
+        var viewport = DisplayTopologyViewportTransform.Create(candidate, 1200, 500, 28, .18);
+        var movingTopLeft = viewport.ToPreview(new(3840, 0));
+
+        Assert.AreEqual(3840, candidate[2].X); // Candidate is never clamped to the old preview edge.
+        Assert.IsTrue(movingTopLeft.X + 1920 * viewport.Scale <= 1200 - 28 + .001);
+        Assert.IsTrue(viewport.ToPreview(new(0, 0)).X >= 28 - .001);
+    }
+
+    [TestMethod]
     public void Geometry_rejects_overlap_and_disconnected_islands()
     {
         var a = Id(); var b = Id();

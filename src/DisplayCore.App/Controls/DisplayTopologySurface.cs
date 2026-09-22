@@ -15,6 +15,7 @@ public sealed class DisplayTopologySurface : Canvas
 {
     private const double MetadataHeight = 58;
     private const double SafeInset = 4;
+    private const double TopologyOuterMargin = 28;
     private const double MonitorGap = 2;
     private const double NumberBadgeAreaHeight = 32;
     private DisplayTopologyViewModel? _model;
@@ -25,8 +26,6 @@ public sealed class DisplayTopologySurface : Canvas
     private readonly DisplayLayoutDragSession _drag = new();
     private double _layoutUnit = 1;
     private double _dragUnit = 1;
-    private double _dragVisualLeft;
-    private double _dragVisualTop;
 
     public bool FitHeightToTopology { get; set; }
     public bool IsInteractive { get; set; }
@@ -111,44 +110,42 @@ public sealed class DisplayTopologySurface : Canvas
         UpdateGeometry();
     }
 
-    private void UpdateGeometry()
+    private void UpdateGeometry(double? preferredScale = null)
     {
         var layout = _layout;
-        if (layout.Count == 0 || ActualWidth <= 0 || ActualHeight <= 0) return;
-        var minX = layout.Min(tile => tile.X);
-        var minY = layout.Min(tile => tile.Y);
-        var maxX = layout.Max(tile => tile.X + tile.Width);
-        var maxY = layout.Max(tile => tile.Y + tile.Height);
-        var topologyWidth = Math.Max(maxX - minX, 0.0001);
-        var topologyHeight = Math.Max(maxY - minY, 0.0001);
+        if (layout.Count == 0 || ActualWidth <= 0 || ActualHeight <= 0 || _model is null) return;
         var usableWidth = Math.Max(1, ActualWidth - SafeInset * 2);
         usableWidth = Math.Min(usableWidth, TopologyViewportPresentation.MaximumCompositionWidth);
         var viewportLeft = (ActualWidth - usableWidth) / 2;
         var numberAreaHeight = DisplayNumberAreaHeight;
         var usableHeight = Math.Max(1, ActualHeight - SafeInset * 2 - numberAreaHeight);
         var screenHeight = Math.Max(1, usableHeight - MetadataHeight);
-        var unit = Math.Min(usableWidth / topologyWidth, screenHeight / topologyHeight);
-        // The normalized topology uses a 0..1 desktop extent. Pointer translation needs
-        // UI pixels per native desktop pixel, not UI pixels per normalized unit.
-        var desktopExtent = _model?.DesktopExtent() ?? 1;
-        _layoutUnit = Math.Max(unit / desktopExtent, 0.000001);
-        var originX = viewportLeft + (usableWidth - topologyWidth * unit) / 2 - minX * unit;
-        var originY = SafeInset + numberAreaHeight
-            + (usableHeight - (topologyHeight * unit + MetadataHeight)) / 2
-            - minY * unit;
+        var rectangles = _model.Displays.Where(display => display.Identity is not null)
+            .Select(display =>
+            {
+                var size = DisplayLayoutGeometry.LogicalSize(display.Resolution, display.Orientation);
+                return new DisplayLayoutRectangle(display.Identity!.Value, display.Position.X,
+                    display.Position.Y, size.Width, size.Height);
+            }).ToArray();
+        var viewport = DisplayTopologyViewportTransform.Create(rectangles, usableWidth,
+            screenHeight, TopologyOuterMargin, preferredScale);
+        _layoutUnit = viewport.Scale;
         for (var index = 0; index < layout.Count; index++)
         {
             var tile = layout[index];
             var visual = _visuals[index];
-            var width = Math.Max(1, Math.Round(tile.Width * unit - MonitorGap * 2));
-            var height = Math.Max(1, Math.Round(tile.Height * unit - MonitorGap * 2));
+            var display = tile.Display;
+            var size = DisplayLayoutGeometry.LogicalSize(display.Resolution, display.Orientation);
+            var position = viewport.ToPreview(display.Position);
+            var width = Math.Max(1, Math.Round(size.Width * viewport.Scale - MonitorGap * 2));
+            var height = Math.Max(1, Math.Round(size.Height * viewport.Scale - MonitorGap * 2));
             visual.Container.Width = visual.Button.Width = visual.Screen.Width = width;
             visual.Button.Height = visual.Screen.Height = height;
             visual.Container.RowDefinitions[0].Height = new GridLength(numberAreaHeight);
             visual.Container.RowDefinitions[1].Height = new GridLength(height);
-            SetLeft(visual.Container, Math.Round(originX + tile.X * unit + MonitorGap));
-            SetTop(visual.Container,
-                Math.Round(originY + tile.Y * unit + MonitorGap - numberAreaHeight));
+            SetLeft(visual.Container, Math.Round(viewportLeft + position.X + MonitorGap));
+            SetTop(visual.Container, Math.Round(SafeInset + numberAreaHeight + position.Y
+                + MonitorGap - numberAreaHeight));
         }
     }
 
@@ -371,8 +368,6 @@ public sealed class DisplayTopologySurface : Canvas
         _drag.Begin(identity, _model.Displays.Single(display => display.Identity == identity).Position,
             point.X, point.Y);
         _dragUnit = _layoutUnit;
-        _dragVisualLeft = GetLeft((UIElement)sender);
-        _dragVisualTop = GetTop((UIElement)sender);
         ((UIElement)sender).CapturePointer(args.Pointer);
         Render();
         SelectionChanged?.Invoke(this, EventArgs.Empty);
@@ -399,10 +394,11 @@ public sealed class DisplayTopologySurface : Canvas
         var snapped = DisplayLayoutGeometry.Snap(candidate, others,
             Math.Max(1, (int)Math.Ceiling(14 / _dragUnit)));
         _model.MovePending(identity, snapped);
-        // Keep the viewport transform fixed while captured so the tile follows the
-        // pointer instead of re-scaling the entire desktop on every movement.
-        SetLeft((UIElement)sender, _dragVisualLeft + (snapped.X - _drag.Origin.X) * _dragUnit);
-        SetTop((UIElement)sender, _dragVisualTop + (snapped.Y - _drag.Origin.Y) * _dragUnit);
+        // Candidate coordinates remain native and pointer-derived. Recompute only the
+        // preview camera so an expanding topology can pan instead of clipping at the
+        // bounds that existed when the drag began.
+        _layout = _model.Normalize();
+        UpdateGeometry(_dragUnit);
         args.Handled = true;
     }
 
