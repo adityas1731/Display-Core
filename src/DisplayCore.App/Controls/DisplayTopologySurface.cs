@@ -26,6 +26,8 @@ public sealed class DisplayTopologySurface : Canvas
     private readonly List<TileVisual> _visuals = [];
     private readonly DisplayLayoutDragSession _drag = new();
     private IReadOnlyList<DisplayLayoutRectangle> _dragBaseline = [];
+    private IReadOnlyDictionary<DisplayIdentity, DesktopPosition> _lastReflowPositions =
+        new Dictionary<DisplayIdentity, DesktopPosition>();
     private double _layoutUnit = 1;
     private double _dragUnit = 1;
 
@@ -112,10 +114,14 @@ public sealed class DisplayTopologySurface : Canvas
         UpdateGeometry();
     }
 
-    private void UpdateGeometry(double? preferredScale = null)
+    private void UpdateGeometry(double? preferredScale = null, bool animateReflow = false)
     {
         var layout = _layout;
         if (layout.Count == 0 || ActualWidth <= 0 || ActualHeight <= 0 || _model is null) return;
+        var previous = animateReflow
+            ? _visuals.ToDictionary(visual => visual,
+                visual => (Left: GetLeft(visual.Container), Top: GetTop(visual.Container)))
+            : null;
         var usableWidth = Math.Max(1, ActualWidth - SafeInset * 2);
         usableWidth = Math.Min(usableWidth, TopologyViewportPresentation.MaximumCompositionWidth);
         var viewportLeft = (ActualWidth - usableWidth) / 2;
@@ -149,6 +155,10 @@ public sealed class DisplayTopologySurface : Canvas
             SetTop(visual.Container, Math.Round(SafeInset + numberAreaHeight + position.Y
                 + MonitorGap - numberAreaHeight));
         }
+        if (previous is not null && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+            foreach (var visual in _visuals.Where(item => item.Display.Identity != _drag.DisplayId))
+                if (previous.TryGetValue(visual, out var old))
+                    AnimateTranslation(visual, old.Left, old.Top, TimeSpan.FromMilliseconds(180));
     }
 
     private TileVisual CreateDisplay(DisplayPresentation display, double width, double height)
@@ -377,6 +387,7 @@ public sealed class DisplayTopologySurface : Canvas
                     display.Position.Y, size.Width, size.Height);
             }).ToArray();
         _dragUnit = _layoutUnit;
+        _lastReflowPositions = new Dictionary<DisplayIdentity, DesktopPosition>();
         ((UIElement)sender).CapturePointer(args.Pointer);
         Render();
         SelectionChanged?.Invoke(this, EventArgs.Empty);
@@ -406,15 +417,24 @@ public sealed class DisplayTopologySurface : Canvas
             item => item.DisplayId == identity
                 ? snapped
                 : new DesktopPosition(item.X, item.Y));
-        if (DisplayLayoutGeometry.TryReflowInsertion(identity, _drag.Origin, snapped,
-                _dragBaseline, out var reflowed))
+        var didReflow = DisplayLayoutGeometry.TryReflowInsertion(identity, _drag.Origin, snapped,
+            _dragBaseline, out var reflowed);
+        var animateReflow = didReflow && ReflowNeighboursChanged(identity, reflowed);
+        if (didReflow)
+        {
             next = reflowed.ToDictionary(item => item.Key, item => item.Value);
+            _lastReflowPositions = next;
+        }
+        else
+        {
+            _lastReflowPositions = new Dictionary<DisplayIdentity, DesktopPosition>();
+        }
         _model.SetPendingPositions(next);
         // Candidate coordinates remain native and pointer-derived. Recompute only the
         // preview camera so an expanding topology can pan instead of clipping at the
         // bounds that existed when the drag began.
         _layout = _model.Normalize();
-        UpdateGeometry(_dragUnit);
+        UpdateGeometry(_dragUnit, animateReflow);
         args.Handled = true;
     }
 
@@ -457,25 +477,41 @@ public sealed class DisplayTopologySurface : Canvas
             var top = GetTop(visual.Container);
             if (!double.IsFinite(old.Left) || !double.IsFinite(old.Top)
                 || !double.IsFinite(left) || !double.IsFinite(top)) continue;
-            var transform = new TranslateTransform { X = old.Left - left, Y = old.Top - top };
-            visual.Container.RenderTransform = transform;
-            var storyboard = new Storyboard();
-            foreach (var (property, from) in new[] { ("X", transform.X), ("Y", transform.Y) })
-            {
-                var animation = new DoubleAnimation
-                {
-                    From = from,
-                    To = 0,
-                    Duration = MotionPresentation.PageDuration,
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-                    EnableDependentAnimation = true
-                };
-                Storyboard.SetTarget(animation, transform);
-                Storyboard.SetTargetProperty(animation, property);
-                storyboard.Children.Add(animation);
-            }
-            storyboard.Begin();
+            AnimateTranslation(visual, old.Left, old.Top, MotionPresentation.PageDuration);
         }
+    }
+
+    private bool ReflowNeighboursChanged(DisplayIdentity movingId,
+        IReadOnlyDictionary<DisplayIdentity, DesktopPosition> positions) =>
+        positions.Any(item => item.Key != movingId
+            && (!_lastReflowPositions.TryGetValue(item.Key, out var previous) || previous != item.Value));
+
+    private static void AnimateTranslation(TileVisual visual, double oldLeft, double oldTop,
+        TimeSpan duration)
+    {
+        var left = GetLeft(visual.Container);
+        var top = GetTop(visual.Container);
+        if (!double.IsFinite(oldLeft) || !double.IsFinite(oldTop)
+            || !double.IsFinite(left) || !double.IsFinite(top)
+            || (Math.Abs(oldLeft - left) < .5 && Math.Abs(oldTop - top) < .5)) return;
+        var transform = new TranslateTransform { X = oldLeft - left, Y = oldTop - top };
+        visual.Container.RenderTransform = transform;
+        var storyboard = new Storyboard();
+        foreach (var (property, from) in new[] { ("X", transform.X), ("Y", transform.Y) })
+        {
+            var animation = new DoubleAnimation
+            {
+                From = from,
+                To = 0,
+                Duration = new Duration(duration),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                EnableDependentAnimation = true
+            };
+            Storyboard.SetTarget(animation, transform);
+            Storyboard.SetTargetProperty(animation, property);
+            storyboard.Children.Add(animation);
+        }
+        storyboard.Begin();
     }
 
     private Brush ResourceBrush(string key) => ThemePalette.Brush(this, key);
