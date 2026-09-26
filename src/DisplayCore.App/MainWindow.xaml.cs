@@ -65,10 +65,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private bool _renderedWallpaperAvailable;
     private bool _hasPresentedSnapshot;
     private int _toastVersion;
-    private int _bannerVersion;
     private int _pageTransitionVersion;
     private Task _pageTransitionTask = Task.CompletedTask;
-    private string? _bannerSignature;
     private string? _currentPage;
     private int _navigationChromeVersion;
 
@@ -491,7 +489,6 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         TopologySurface.Show(_topology);
         UpdateDisplayLayoutActions();
         RenderSelectedDisplay();
-        if (_topology.HasPendingChanges) DisplayLayoutNotice.IsOpen = false;
     }
 
     private void InvalidDisplayLayoutRejected(object sender, EventArgs args) =>
@@ -583,14 +580,6 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             layoutReady || _applyingDisplayLayout
                 ? "AccentButtonStyle"
                 : "DisplayCorePendingApplyButtonStyle"];
-        ApplyDisplayLayoutText.Text = _applyingDisplayLayout ? "Applying…" : "Apply layout";
-        ApplyDisplayLayoutProgress.IsActive = _applyingDisplayLayout;
-        ApplyDisplayLayoutProgress.Visibility = _applyingDisplayLayout
-            ? Visibility.Visible : Visibility.Collapsed;
-        DisplayLayoutChangedStatus.Visibility = _topology.HasPendingChanges
-            ? Visibility.Visible : Visibility.Collapsed;
-        DisplayLayoutReadyDot.Visibility = layoutReady ? Visibility.Visible : Visibility.Collapsed;
-        DisplayLayoutStatusText.Text = layoutReady ? "Ready to apply" : "Keep displays touching";
         if (_topology.SelectedDisplay is { } selected)
         {
             var primaryPending = selected.Identity is { } selectedId
@@ -601,10 +590,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
 
     private void SetDisplayLayoutNotice(string title, string message, InfoBarSeverity severity)
     {
-        DisplayLayoutNotice.Title = title;
-        DisplayLayoutNotice.Message = message;
-        DisplayLayoutNotice.Severity = severity;
-        DisplayLayoutNotice.IsOpen = true;
+        ShowMessage(title, message, severity);
     }
 
     private static string DisplayLayoutFailureMessage(ProfileApplyResult result) => result.Status switch
@@ -1188,63 +1174,16 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     }
     private void ShowMessage(string title, string message, InfoBarSeverity severity)
     {
-        if (severity is InfoBarSeverity.Success or InfoBarSeverity.Informational)
-        {
-            _ = ShowTransientToastAsync(TransientToastPresentation.Message(title, message));
-            return;
-        }
-
-        _toastVersion++;
-        ToastHost.Visibility = Visibility.Collapsed;
-        var signature = TransientBannerPresentation.Signature(title, message, (int)severity);
-        if (MessageBar.IsOpen && string.Equals(_bannerSignature, signature, StringComparison.Ordinal)) return;
-        var version = ++_bannerVersion;
-        _bannerSignature = signature;
-        MessageBar.Title = title;
-        MessageBar.Message = message;
-        MessageBar.Severity = severity;
-        MessageBar.Opacity = 1;
-        MessageBar.IsOpen = true;
-        _ = DismissMessageAsync(version);
+        // Every completed user action uses the same profile-apply pill. Persistent page
+        // warnings remain page-owned because they describe an ongoing system state.
+        _ = ShowTransientToastAsync(TransientToastPresentation.Message(title, message), severity);
     }
 
-    private void MessageBarClosed(InfoBar sender, InfoBarClosedEventArgs args)
-    {
-        _bannerVersion++;
-        _bannerSignature = null;
-        MessageBar.Opacity = 1;
-    }
-
-    private async Task DismissMessageAsync(int version)
-    {
-        try
-        {
-            var animationsEnabled = new UISettings().AnimationsEnabled;
-            await Task.Delay(animationsEnabled
-                ? TransientBannerPresentation.FullyVisibleDuration
-                : TransientBannerPresentation.TotalDuration, _lifetime.Token);
-            if (_closed || version != _bannerVersion || !MessageBar.IsOpen) return;
-            if (animationsEnabled)
-            {
-                var timer = Stopwatch.StartNew();
-                while (!_closed && version == _bannerVersion && MessageBar.IsOpen)
-                {
-                    var progress = Math.Min(1,
-                        timer.Elapsed.TotalMilliseconds / TransientBannerPresentation.FadeOutDuration.TotalMilliseconds);
-                    MessageBar.Opacity = 1 - progress;
-                    if (progress >= 1) break;
-                    await UiMotion.NextFrameAsync();
-                }
-            }
-            if (!_closed && version == _bannerVersion) MessageBar.IsOpen = false;
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-    }
-
-    private async Task ShowTransientToastAsync(string message)
+    private async Task ShowTransientToastAsync(string message, InfoBarSeverity severity)
     {
         var version = ++_toastVersion;
         ToastText.Text = message;
+        ConfigureToastSeverity(severity);
         AutomationProperties.SetName(ToastHost, message);
         ToastHost.Visibility = Visibility.Visible;
         var animationsEnabled = new UISettings().AnimationsEnabled;
@@ -1265,6 +1204,18 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
     }
 
+    private void ConfigureToastSeverity(InfoBarSeverity severity)
+    {
+        ToastSuccessIcon.Visibility = severity == InfoBarSeverity.Success
+            ? Visibility.Visible : Visibility.Collapsed;
+        ToastInformationIcon.Visibility = severity == InfoBarSeverity.Informational
+            ? Visibility.Visible : Visibility.Collapsed;
+        ToastWarningIcon.Visibility = severity == InfoBarSeverity.Warning
+            ? Visibility.Visible : Visibility.Collapsed;
+        ToastErrorIcon.Visibility = severity == InfoBarSeverity.Error
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private async Task<bool> AnimateToastAsync(int version, double fromOpacity, double toOpacity,
         double fromY, double toY, TimeSpan duration)
     {
@@ -1282,7 +1233,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     }
     private void OnClosed(object sender, WindowEventArgs args)
     {
-        _closed = true; _toastVersion++; _bannerVersion++; _relativeTimer.Stop(); _lifetime.Cancel();
+        _closed = true; _toastVersion++; _relativeTimer.Stop(); _lifetime.Cancel();
         StopThemeToggleAnimation();
         DetachWheelRouting();
         _windowSizeGuard.Dispose();

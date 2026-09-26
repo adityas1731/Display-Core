@@ -18,7 +18,7 @@ public sealed class DisplayTopologySurface : Canvas
     private const double TopologyOuterMargin = 28;
     private const double DragSnapZone = 18;
     private const double MonitorGap = 2;
-    private const double NumberBadgeAreaHeight = 32;
+    private const double NumberBadgeAreaHeight = 44;
     private DisplayTopologyViewModel? _model;
     private int _renderedRevision = -1;
     private DisplayIdentity? _renderedSelection;
@@ -181,30 +181,47 @@ public sealed class DisplayTopologySurface : Canvas
         var number = new TextBlock
         {
             Text = display.DisplayNumber > 0 ? display.DisplayNumber.ToString() : "•",
-            FontSize = 12,
+            FontSize = 16,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            FontFamily = new FontFamily("Segoe UI"),
-            Foreground = ResourceBrush("DisplayCoreAccentBrush"),
+            FontFamily = (FontFamily)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreFontFamily"],
+            Foreground = ResourceBrush("DisplayCoreTextPrimaryBrush"),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             TextAlignment = TextAlignment.Center,
             UseLayoutRounding = true
         };
-        var numberBadge = new Border
+        var numberIndicator = new Border
         {
             Width = 26,
-            Height = 26,
-            Background = ResourceBrush("DisplayCoreAccentSoftBrush"),
-            BorderBrush = ResourceBrush("DisplayCoreAccentBorderBrush"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(13),
+            Height = 4,
+            Background = ResourceBrush(selected ? "DisplayCoreAccentBrush" : "DisplayCoreBorderBrush"),
+            CornerRadius = new CornerRadius(2),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            IsHitTestVisible = false,
+            UseLayoutRounding = true
+        };
+        var numberContent = new StackPanel
+        {
+            Spacing = 3,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+        numberContent.Children.Add(number);
+        numberContent.Children.Add(numberIndicator);
+        var numberBadge = new Border
+        {
+            Width = 42,
+            Height = 42,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
             Padding = new Thickness(0),
             HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Top,
+            VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
             UseLayoutRounding = true,
             Visibility = ShowDisplayNumbers ? Visibility.Visible : Visibility.Collapsed,
-            Child = number
+            Child = numberContent
         };
         var screenHost = new Grid();
         // The whole tile owns pointer routing. Child imagery and labels are presentation-only
@@ -279,7 +296,7 @@ public sealed class DisplayTopologySurface : Canvas
         AutomationProperties.SetHelpText(button, selected
             ? "Selected physical display. Its information is shown below."
             : "Select this physical display to view its information.");
-        return new(display, container, button, screen, caption, numberBadge, number);
+        return new(display, container, button, screen, caption, numberBadge, number, numberIndicator);
     }
 
     private void UpdateDisplay(TileVisual visual, DisplayPresentation display)
@@ -302,9 +319,9 @@ public sealed class DisplayTopologySurface : Canvas
             $"{display.Resolution.Width} × {display.Resolution.Height} · {FormatRefreshRate(display)}";
         visual.Number.Text = display.DisplayNumber > 0 ? display.DisplayNumber.ToString() : "•";
         visual.NumberBadge.Visibility = ShowDisplayNumbers ? Visibility.Visible : Visibility.Collapsed;
-        visual.Number.Foreground = ResourceBrush("DisplayCoreAccentBrush");
-        visual.NumberBadge.Background = ResourceBrush("DisplayCoreAccentSoftBrush");
-        visual.NumberBadge.BorderBrush = ResourceBrush("DisplayCoreAccentBorderBrush");
+        visual.Number.Foreground = ResourceBrush("DisplayCoreTextPrimaryBrush");
+        visual.NumberIndicator.Background = ResourceBrush(selected
+            ? "DisplayCoreAccentBrush" : "DisplayCoreBorderBrush");
         // Only metadata changes here; the screen and its decoded image remain attached.
         if (visual.Caption.Children.Count > 2) visual.Caption.Children.RemoveAt(2);
         if (display.IsPrimary || selected)
@@ -328,7 +345,8 @@ public sealed class DisplayTopologySurface : Canvas
     }
 
     private sealed class TileVisual(DisplayPresentation display, Grid container, Button button,
-        Border screen, StackPanel caption, Border numberBadge, TextBlock number)
+        Border screen, StackPanel caption, Border numberBadge, TextBlock number,
+        Border numberIndicator)
     {
         public DisplayPresentation Display { get; set; } = display;
         public Grid Container { get; } = container;
@@ -337,6 +355,7 @@ public sealed class DisplayTopologySurface : Canvas
         public StackPanel Caption { get; } = caption;
         public Border NumberBadge { get; } = numberBadge;
         public TextBlock Number { get; } = number;
+        public Border NumberIndicator { get; } = numberIndicator;
     }
 
     private static string FormatRefreshRate(DisplayPresentation display) =>

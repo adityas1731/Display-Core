@@ -110,8 +110,6 @@
      </ToggleButton>
     </StackPanel>
    </Border>
-   <InfoBar x:Name="MessageBar" Grid.Row="1" IsOpen="False" IsClosable="True"
-            Closed="MessageBarClosed"/>
    <Border x:Name="ToastHost" Grid.RowSpan="3" Visibility="Collapsed" Opacity="0"
            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="20,20,20,20"
            Padding="18,12" CornerRadius="20" Background="{ThemeResource DisplayCoreSurfaceBrush}"
@@ -119,9 +117,20 @@
            Canvas.ZIndex="100" IsHitTestVisible="False" AutomationProperties.LiveSetting="Polite">
     <Border.RenderTransform><TranslateTransform x:Name="ToastTransform" Y="8"/></Border.RenderTransform>
     <StackPanel Orientation="Horizontal" Spacing="10">
-     <Viewbox Width="12" Height="12"><PathIcon x:Name="ToastIcon" Width="16" Height="16"
-               Foreground="{ThemeResource DisplayCoreRunningStatusBrush}"
-               Data="M6.4,13.2 1.8,8.6 3.35,7.05 6.4,10.1 12.65,3.85 14.2,5.4 Z"/></Viewbox>
+     <Grid Width="12" Height="12">
+      <Viewbox x:Name="ToastSuccessIcon" Width="12" Height="12"><PathIcon Width="16" Height="16"
+                Foreground="{ThemeResource DisplayCoreRunningStatusBrush}"
+                Data="M6.4,13.2 1.8,8.6 3.35,7.05 6.4,10.1 12.65,3.85 14.2,5.4 Z"/></Viewbox>
+      <Viewbox x:Name="ToastInformationIcon" Width="12" Height="12" Visibility="Collapsed"><PathIcon Width="16" Height="16"
+                Foreground="{ThemeResource DisplayCoreAccentBrush}"
+                Data="M8,1.2 A6.8,6.8 0 1 0 8,14.8 A6.8,6.8 0 1 0 8,1.2 Z M7.2,4 8.8,4 8.8,5.6 7.2,5.6 Z M7.2,7 8.8,7 8.8,12 7.2,12 Z"/></Viewbox>
+      <Viewbox x:Name="ToastWarningIcon" Width="12" Height="12" Visibility="Collapsed"><PathIcon Width="16" Height="16"
+                Foreground="{ThemeResource DisplayCoreWarningTextBrush}"
+                Data="M8,1 15.2,14 0.8,14 Z M7.2,5 8.8,5 8.55,10 7.45,10 Z M7.2,11.2 8.8,11.2 8.8,12.8 7.2,12.8 Z"/></Viewbox>
+      <Viewbox x:Name="ToastErrorIcon" Width="12" Height="12" Visibility="Collapsed"><PathIcon Width="16" Height="16"
+                Foreground="{ThemeResource DisplayCoreDangerBrush}"
+                Data="M3.15,2.1 8,6.95 12.85,2.1 13.9,3.15 9.05,8 13.9,12.85 12.85,13.9 8,9.05 3.15,13.9 2.1,12.85 6.95,8 2.1,3.15 Z"/></Viewbox>
+     </Grid>
      <TextBlock x:Name="ToastText" VerticalAlignment="Center" Style="{StaticResource DisplayCoreToastTextStyle}"/>
     </StackPanel>
    </Border>
@@ -203,28 +212,21 @@
                   LineHeight="24" MinHeight="25" Padding="0,0,0,2"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-       <StackPanel x:Name="DisplayLayoutChangedStatus" Orientation="Horizontal" Spacing="6"
-                   Visibility="Collapsed" VerticalAlignment="Center" Margin="0,0,4,0">
-        <Ellipse x:Name="DisplayLayoutReadyDot" Width="6" Height="6"
-                 Fill="{ThemeResource DisplayCoreAccentBrush}" VerticalAlignment="Center"/>
-        <TextBlock x:Name="DisplayLayoutStatusText" Text="Layout ready"
-                   VerticalAlignment="Center" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
-       </StackPanel>
-       <Button x:Name="RenameDisplayButton" Content="Rename" Click="EditAliasClicked"
-               IsEnabled="False" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/>
+       <Button x:Name="RenameDisplayButton" Click="EditAliasClicked" IsEnabled="False"
+               Width="36" Height="36" MinWidth="36" MinHeight="36" Padding="9"
+               Style="{StaticResource DisplayCoreIconActionButtonStyle}"
+               AutomationProperties.Name="Rename selected display"
+               ToolTipService.ToolTip="Rename display">
+        <Viewbox Width="16" Height="16"><PathIcon Width="24" Height="24"
+                  Data="M3,17.25 3,21 6.75,21 17.81,9.94 14.06,6.19 Z M20.71,7.04 C21.1,6.65 21.1,6 20.71,5.63 L18.37,3.29 C18,2.9 17.35,2.9 16.96,3.29 L15.13,5.12 18.88,8.87 Z"/></Viewbox>
+       </Button>
        <Button x:Name="ResetDisplayLayoutButton" Content="Reset" Click="ResetDisplayLayoutClicked"
                IsEnabled="False" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/>
-       <Button x:Name="ApplyDisplayLayoutButton" Click="ApplyDisplayLayoutClicked"
-               IsEnabled="False" Style="{StaticResource DisplayCorePendingApplyButtonStyle}">
-        <StackPanel Orientation="Horizontal" Spacing="7">
-         <ProgressRing x:Name="ApplyDisplayLayoutProgress" Width="14" Height="14"
-                       IsActive="False" Visibility="Collapsed"/>
-         <TextBlock x:Name="ApplyDisplayLayoutText" Text="Apply layout"/>
-        </StackPanel>
-       </Button>
+       <Button x:Name="ApplyDisplayLayoutButton" Content="Apply layout" Click="ApplyDisplayLayoutClicked"
+               IsEnabled="False" MinWidth="104"
+               Style="{StaticResource DisplayCorePendingApplyButtonStyle}"/>
       </StackPanel>
      </Grid>
-     <InfoBar x:Name="DisplayLayoutNotice" IsOpen="False" IsClosable="True" Severity="Informational"/>
      <controls:DisplayTopologySurface x:Name="DisplaysTopology" MinHeight="280" Margin="4,0"
                                       FitHeightToTopology="True" IsInteractive="True"
                                       SelectionChanged="TopologySelectionChanged"
@@ -272,8 +274,8 @@
            <Button Content="Cancel" Click="CancelAliasClicked" Style="{StaticResource DisplayCoreCancelButtonStyle}"/>
           </StackPanel>
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
-           <Button Content="Reset Name" Click="ResetAliasClicked" Style="{StaticResource DisplayCoreQuietButtonStyle}"/>
-           <Button Content="Reset Number" Click="ResetAliasNumberClicked" Style="{StaticResource DisplayCoreQuietButtonStyle}"/>
+           <Button Content="Reset Name" Click="ResetAliasClicked" Style="{StaticResource DisplayCoreResetButtonStyle}"/>
+           <Button Content="Reset Number" Click="ResetAliasNumberClicked" Style="{StaticResource DisplayCoreResetButtonStyle}"/>
           </StackPanel>
          </Grid>
         </StackPanel>
