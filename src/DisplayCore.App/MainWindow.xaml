@@ -212,6 +212,12 @@
                   LineHeight="24" MinHeight="25" Padding="0,0,0,2"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+       <Button x:Name="DisplaysRefreshButton" Click="RefreshDisplaysClicked" Width="40" Height="40"
+               Style="{StaticResource DisplayCoreIconActionButtonStyle}"
+               AutomationProperties.Name="Refresh display information" ToolTipService.ToolTip="Refresh">
+        <Viewbox Width="16" Height="16"><PathIcon x:Name="DisplaysRefreshIcon" Width="16" Height="16"
+                  Data="M13.2,3.8 L13.2,1.5 14.7,1.5 14.7,6.6 9.6,6.6 9.6,5.1 12.05,5.1 A5.1,5.1 0 1 0 12.7,10.7 L14,11.45 A6.6,6.6 0 1 1 13.2,3.8 Z" RenderTransformOrigin=".5,.5"><PathIcon.RenderTransform><RotateTransform x:Name="DisplaysRefreshRotation"/></PathIcon.RenderTransform></PathIcon></Viewbox>
+       </Button>
        <Button x:Name="RenameDisplayButton" Click="EditAliasClicked" IsEnabled="False"
                Width="36" Height="36" MinWidth="36" MinHeight="36" Padding="9"
                Style="{StaticResource DisplayCoreIconActionButtonStyle}"
@@ -291,6 +297,84 @@
          <Button Click="WindowsSettingsClicked" HorizontalAlignment="Right" Style="{StaticResource DisplayCoreQuietButtonStyle}"><StackPanel Orientation="Horizontal" Spacing="7"><TextBlock Text="Open in Windows Settings"/><Viewbox Width="13" Height="13"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel></Button>
         </StackPanel>
       </Grid>
+     </Border>
+     <Border x:Name="DisplaySettingsPanel" Style="{StaticResource DisplayCoreSurfaceStyle}"
+             Padding="16" Visibility="Collapsed">
+      <StackPanel Spacing="14">
+       <Grid ColumnSpacing="16">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel Spacing="2">
+         <TextBlock Text="Display settings" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/>
+         <TextBlock Text="Preview changes here, then apply them safely to Windows."
+                    Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+         <Button Content="Reset" x:Name="ResetDisplaySettingsButton" Click="ResetDisplaySettingsClicked"
+                 IsEnabled="False" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/>
+         <Button Content="Apply display settings" x:Name="ApplyDisplaySettingsButton"
+                 Click="ApplyDisplaySettingsClicked" IsEnabled="False"
+                 Style="{StaticResource AccentButtonStyle}"/>
+        </StackPanel>
+       </Grid>
+       <Grid ColumnSpacing="32">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="1.15*"/></Grid.ColumnDefinitions>
+        <StackPanel Spacing="10" MaxWidth="500" HorizontalAlignment="Left">
+         <TextBlock Text="Display" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/>
+         <StackPanel Spacing="4">
+          <TextBlock Text="Resolution" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+          <ComboBox x:Name="DisplayResolutionSelector" HorizontalAlignment="Stretch" MinWidth="320" MaxWidth="480"
+                    SelectionChanged="DisplayResolutionChanged"/>
+         </StackPanel>
+         <StackPanel Spacing="4">
+          <TextBlock Text="Refresh rate" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+          <ComboBox x:Name="DisplayRefreshSelector" HorizontalAlignment="Stretch" MinWidth="320" MaxWidth="480"
+                    SelectionChanged="DisplayRefreshChanged"/>
+         </StackPanel>
+         <StackPanel Spacing="4">
+          <TextBlock Text="Orientation" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+          <ComboBox x:Name="DisplayOrientationSelector" HorizontalAlignment="Stretch" MinWidth="320" MaxWidth="480"
+                    SelectionChanged="DisplayOrientationChanged"/>
+         </StackPanel>
+         <StackPanel x:Name="DisplayScaleDetails" Spacing="4">
+          <TextBlock Text="Windows scale" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+          <ComboBox x:Name="DisplayScaleSelector" HorizontalAlignment="Stretch"
+                    MinWidth="320" MaxWidth="480" Visibility="Collapsed"
+                    SelectionChanged="DisplayScaleChanged"/>
+          <Grid x:Name="DisplayScaleFallback" ColumnSpacing="10" MaxWidth="480"
+                HorizontalAlignment="Stretch">
+           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+           <TextBlock x:Name="DisplayScaleValue" VerticalAlignment="Center"
+                      Style="{StaticResource DisplayCoreBodyTextStyle}"/>
+           <Button Grid.Column="1" Click="WindowsSettingsClicked"
+                   Style="{StaticResource DisplayCoreQuietButtonStyle}">
+            <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="Change in Windows Settings"/><Viewbox Width="12" Height="12"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel>
+           </Button>
+          </Grid>
+         </StackPanel>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Spacing="10" MaxWidth="620" HorizontalAlignment="Left">
+         <TextBlock Text="Advanced" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/>
+         <StackPanel x:Name="DisplayAdvancedDetails" Spacing="7"/>
+         <Grid ColumnSpacing="4" RowSpacing="2" HorizontalAlignment="Left">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <Button Click="OpenAdvancedDisplayClicked" Style="{StaticResource DisplayCoreQuietButtonStyle}">
+           <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="Open Advanced display"/><Viewbox Width="12" Height="12"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel>
+          </Button>
+          <Button Grid.Column="1" Click="OpenNightLightClicked" Style="{StaticResource DisplayCoreQuietButtonStyle}">
+           <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="Open Night light"/><Viewbox Width="12" Height="12"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel>
+          </Button>
+          <Button Grid.Row="1" Click="OpenColorManagementClicked" Style="{StaticResource DisplayCoreQuietButtonStyle}">
+           <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="Open Color management"/><Viewbox Width="12" Height="12"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel>
+          </Button>
+          <Button Grid.Row="1" Grid.Column="1" Click="OpenDisplayCalibrationClicked"
+                  Style="{StaticResource DisplayCoreQuietButtonStyle}">
+           <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="Open Display calibration"/><Viewbox Width="12" Height="12"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel>
+          </Button>
+         </Grid>
+        </StackPanel>
+       </Grid>
+      </StackPanel>
      </Border>
      <Border Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="16">
       <Grid ColumnSpacing="32">

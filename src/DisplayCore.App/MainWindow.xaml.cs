@@ -38,6 +38,12 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private ProfileCommandService? _commands;
     private IDisplayRecoveryService? _displayRecovery;
     private IDisplayLayoutService? _displayLayout;
+    private IDisplaySettingsService? _displaySettings;
+    private IDisplaySettingsTransactionService? _displaySettingsTransaction;
+    private DisplaySettingsCandidate? _displaySettingsCandidate;
+    private DisplayIdentity? _loadedDisplaySettingsIdentity;
+    private int _displaySettingsLoadVersion;
+    private bool _updatingDisplaySettingsUi, _applyingDisplaySettings;
     private ProfilesViewModel? _profilePresentation;
     private IBackgroundSettings? _backgroundSettings;
     private IDiagnosticLoggingSettings? _diagnosticLogging;
@@ -122,6 +128,13 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         _displayRecovery = displayRecovery;
     public void ConfigureDisplayLayout(IDisplayLayoutService displayLayout) =>
         _displayLayout = displayLayout;
+    public void ConfigureDisplaySettings(IDisplaySettingsService settings,
+        IDisplaySettingsTransactionService transaction)
+    {
+        _displaySettings = settings;
+        _displaySettingsTransaction = transaction;
+        RenderSelectedDisplay();
+    }
     public void StartDiscovery(DisplayDiscoveryService discovery, IDisplayProfileService profiles,
         ProfileCommandService profileCommands, string? notificationWarning)
     {
@@ -309,6 +322,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                 RenderPageWarnings(snapshot);
                 var discardedPendingLayout = _topology.HasPendingChanges;
                 var presentationChanged = _topology.Update(snapshot, _aliases) || !_hasPresentedSnapshot;
+                if (manual || presentationChanged) InvalidateDisplaySettings();
                 if (presentationChanged)
                 {
                     _hasPresentedSnapshot = true;
@@ -318,6 +332,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                             "The connected displays changed, so the pending arrangement was discarded.",
                             InfoBarSeverity.Informational);
                 }
+                else if (manual) RenderSelectedDisplay();
                 // Startup, native notifications and manual refresh all publish recency here,
                 // including equivalent snapshots. Profile loading must not delay this label.
                 RecordDashboardPresentationUpdate(manual);
@@ -343,17 +358,25 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private void BeginManualRefresh(bool animationsEnabled)
     {
         RefreshButton.IsEnabled = false;
+        DisplaysRefreshButton.IsEnabled = false;
         RefreshIcon.Opacity = animationsEnabled ? 1 : RefreshPresentation.ReducedMotionBusyOpacity;
+        DisplaysRefreshIcon.Opacity = animationsEnabled ? 1 : RefreshPresentation.ReducedMotionBusyOpacity;
         if (!RefreshPresentation.UsesRotation(animationsEnabled)) return;
         if (_refreshAnimation is null)
         {
             var animation = new DoubleAnimation { From = 0, To = 360,
                 Duration = RefreshPresentation.RotationDuration, RepeatBehavior = RepeatBehavior.Forever,
                 EnableDependentAnimation = true };
+            var displaysAnimation = new DoubleAnimation { From = 0, To = 360,
+                Duration = RefreshPresentation.RotationDuration, RepeatBehavior = RepeatBehavior.Forever,
+                EnableDependentAnimation = true };
             _refreshAnimation = new();
             _refreshAnimation.Children.Add(animation);
+            _refreshAnimation.Children.Add(displaysAnimation);
             Storyboard.SetTarget(animation, RefreshRotation);
             Storyboard.SetTargetProperty(animation, "Angle");
+            Storyboard.SetTarget(displaysAnimation, DisplaysRefreshRotation);
+            Storyboard.SetTargetProperty(displaysAnimation, "Angle");
         }
         _refreshAnimation.Begin();
     }
@@ -361,8 +384,11 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     {
         _refreshAnimation?.Stop();
         RefreshRotation.Angle = 0;
+        DisplaysRefreshRotation.Angle = 0;
         RefreshIcon.Opacity = 1;
+        DisplaysRefreshIcon.Opacity = 1;
         RefreshButton.IsEnabled = true;
+        DisplaysRefreshButton.IsEnabled = true;
     }
     private void RenderDisplays()
     {
@@ -442,6 +468,242 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             _editingAliasNumberOverride = null;
         }
         _ = RenderDisplayWallpaperAsync(display);
+        EnsureDisplaySettingsLoaded(display);
+    }
+
+    private void InvalidateDisplaySettings()
+    {
+        _displaySettingsCandidate = null;
+        _loadedDisplaySettingsIdentity = null;
+        _displaySettingsLoadVersion++;
+        DisplaySettingsPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private void EnsureDisplaySettingsLoaded(DisplayPresentation display)
+    {
+        if (_displaySettings is null || display.Identity is not { } identity) return;
+        if (_loadedDisplaySettingsIdentity == identity && _displaySettingsCandidate is not null) return;
+        _displaySettingsCandidate = null;
+        _loadedDisplaySettingsIdentity = identity;
+        DisplaySettingsPanel.Visibility = Visibility.Collapsed;
+        _ = LoadDisplaySettingsAsync(identity, ++_displaySettingsLoadVersion);
+    }
+
+    private async Task LoadDisplaySettingsAsync(DisplayIdentity identity, int version)
+    {
+        try
+        {
+            var snapshot = await _displaySettings!.GetAsync(identity, _lifetime.Token);
+            if (_closed || version != _displaySettingsLoadVersion
+                || _topology.SelectedIdentity != identity) return;
+            _displaySettingsCandidate = new(snapshot);
+            RenderDisplaySettings();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!_closed && version == _displaySettingsLoadVersion)
+                DisplaySettingsPanel.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void RenderDisplaySettings()
+    {
+        var candidate = _displaySettingsCandidate;
+        DisplaySettingsPanel.Visibility = candidate is null ? Visibility.Collapsed : Visibility.Visible;
+        if (candidate is null) return;
+        _updatingDisplaySettingsUi = true;
+        try
+        {
+            DisplayResolutionSelector.Items.Clear();
+            foreach (var resolution in candidate.Resolutions)
+                DisplayResolutionSelector.Items.Add(new ResolutionChoice(resolution));
+            DisplayResolutionSelector.SelectedItem = DisplayResolutionSelector.Items
+                .OfType<ResolutionChoice>().Single(item => item.Value == candidate.Resolution);
+            RenderRefreshChoices(candidate);
+            DisplayOrientationSelector.Items.Clear();
+            var orientations = new[] { DisplayOrientation.Landscape, DisplayOrientation.Portrait,
+                DisplayOrientation.LandscapeFlipped, DisplayOrientation.PortraitFlipped }.ToList();
+            if (!orientations.Contains(candidate.Orientation)) orientations.Insert(0, candidate.Orientation);
+            foreach (var orientation in orientations)
+                DisplayOrientationSelector.Items.Add(new OrientationChoice(orientation));
+            DisplayOrientationSelector.SelectedItem = DisplayOrientationSelector.Items
+                .OfType<OrientationChoice>().Single(item => item.Value == candidate.Orientation);
+            if (candidate.HasEditableScale && candidate.ScalePercent is { } editableScale)
+            {
+                DisplayScaleSelector.Items.Clear();
+                foreach (var option in candidate.SupportedScalePercents)
+                    DisplayScaleSelector.Items.Add(new ScaleChoice(option,
+                        option == candidate.RecommendedScalePercent));
+                DisplayScaleSelector.SelectedItem = DisplayScaleSelector.Items
+                    .OfType<ScaleChoice>().Single(item => item.Value == editableScale);
+                DisplayScaleSelector.Visibility = Visibility.Visible;
+                DisplayScaleFallback.Visibility = Visibility.Collapsed;
+                DisplayScaleDetails.Visibility = Visibility.Visible;
+            }
+            else if (candidate.Advanced.ScalePercent is { } scale)
+            {
+                DisplayScaleValue.Text = $"{scale}%";
+                DisplayScaleSelector.Visibility = Visibility.Collapsed;
+                DisplayScaleFallback.Visibility = Visibility.Visible;
+                DisplayScaleDetails.Visibility = Visibility.Visible;
+            }
+            else DisplayScaleDetails.Visibility = Visibility.Collapsed;
+            DisplayAdvancedDetails.Children.Clear();
+            var info = candidate.Advanced;
+            if (info.DesktopResolution is { } desktop)
+                SettingsProperty(DisplayAdvancedDetails, "Desktop resolution", Format(desktop));
+            if (info.ActiveSignalResolution is { } signal)
+                SettingsProperty(DisplayAdvancedDetails, "Active signal resolution", Format(signal));
+            if (info.BitsPerColorChannel is { } bits)
+                SettingsProperty(DisplayAdvancedDetails, "Bit depth", $"{bits}-bit");
+            if (!string.IsNullOrWhiteSpace(info.ColorEncoding))
+                SettingsProperty(DisplayAdvancedDetails, "Color format", info.ColorEncoding!);
+            if (!string.IsNullOrWhiteSpace(info.ColorSpace))
+                SettingsProperty(DisplayAdvancedDetails, "Color space", info.ColorSpace!);
+            if (!string.IsNullOrWhiteSpace(info.AdapterName))
+                SettingsProperty(DisplayAdvancedDetails, "GPU", info.AdapterName!);
+            if (!string.IsNullOrWhiteSpace(info.Connector))
+                SettingsProperty(DisplayAdvancedDetails, "Connector", info.Connector!);
+            if (!string.IsNullOrWhiteSpace(info.DynamicRefreshState))
+                SettingsProperty(DisplayAdvancedDetails, "Dynamic refresh", info.DynamicRefreshState!);
+            UpdateDisplaySettingsActions();
+        }
+        finally { _updatingDisplaySettingsUi = false; }
+    }
+
+    private void RenderRefreshChoices(DisplaySettingsCandidate candidate)
+    {
+        DisplayRefreshSelector.Items.Clear();
+        foreach (var refresh in candidate.RefreshRates)
+            DisplayRefreshSelector.Items.Add(new RefreshChoice(refresh));
+        DisplayRefreshSelector.SelectedItem = DisplayRefreshSelector.Items.OfType<RefreshChoice>()
+            .Single(item => item.Value == candidate.RefreshRate);
+    }
+
+    private static string Format(DisplayResolution resolution) =>
+        $"{resolution.Width} × {resolution.Height}";
+
+    private static void SettingsProperty(StackPanel parent, string label, string value)
+    {
+        var row = new Grid { ColumnSpacing = 14 };
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(180) });
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(Text(label, "DisplayCoreMetadataTextStyle"));
+        var detail = Text(value); Grid.SetColumn(detail, 1); row.Children.Add(detail);
+        parent.Children.Add(row);
+    }
+
+    private void DisplayResolutionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_updatingDisplaySettingsUi || _displaySettingsCandidate is not { } candidate
+            || DisplayResolutionSelector.SelectedItem is not ResolutionChoice choice) return;
+        if (!candidate.SetResolution(choice.Value)) return;
+        _updatingDisplaySettingsUi = true;
+        try { RenderRefreshChoices(candidate); }
+        finally { _updatingDisplaySettingsUi = false; }
+        UpdateDisplaySettingsActions();
+    }
+
+    private void DisplayRefreshChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_updatingDisplaySettingsUi || _displaySettingsCandidate is not { } candidate
+            || DisplayRefreshSelector.SelectedItem is not RefreshChoice choice) return;
+        if (candidate.SetRefreshRate(choice.Value)) UpdateDisplaySettingsActions();
+    }
+
+    private void DisplayOrientationChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_updatingDisplaySettingsUi || _displaySettingsCandidate is not { } candidate
+            || DisplayOrientationSelector.SelectedItem is not OrientationChoice choice) return;
+        if (candidate.SetOrientation(choice.Value)) UpdateDisplaySettingsActions();
+    }
+
+    private void DisplayScaleChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_updatingDisplaySettingsUi || _displaySettingsCandidate is not { } candidate
+            || DisplayScaleSelector.SelectedItem is not ScaleChoice choice) return;
+        if (candidate.SetScale(choice.Value)) UpdateDisplaySettingsActions();
+    }
+
+    private void ResetDisplaySettingsClicked(object sender, RoutedEventArgs args)
+    {
+        _displaySettingsCandidate?.Reset();
+        RenderDisplaySettings();
+    }
+
+    private async void ApplyDisplaySettingsClicked(object sender, RoutedEventArgs args)
+    {
+        if (_applyingDisplaySettings || _displaySettingsTransaction is null
+            || _displaySettingsCandidate is not { IsDirty: true } candidate) return;
+        _applyingDisplaySettings = true;
+        UpdateDisplaySettingsActions();
+        try
+        {
+            var result = await _displaySettingsTransaction.ApplyAsync(candidate, _lifetime.Token);
+            if (_closed) return;
+            ShowMessage(result.Succeeded ? "Display settings applied" : "Display settings weren't applied",
+                result.Succeeded ? "Windows confirmed the selected display mode."
+                    : DisplayLayoutFailureMessage(result.ApplyResult),
+                result.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+            await RefreshAsync();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!_closed) ShowMessage("Display settings weren't applied",
+                "DisplayCore couldn't safely change this display mode.", InfoBarSeverity.Error);
+        }
+        finally
+        {
+            _applyingDisplaySettings = false;
+            if (!_closed) UpdateDisplaySettingsActions();
+        }
+    }
+
+    private void UpdateDisplaySettingsActions()
+    {
+        var dirty = _displaySettingsCandidate?.IsDirty == true;
+        ResetDisplaySettingsButton.IsEnabled = dirty && !_applyingDisplaySettings;
+        ApplyDisplaySettingsButton.IsEnabled = dirty && !_applyingDisplaySettings;
+        DisplayResolutionSelector.IsEnabled = !_applyingDisplaySettings;
+        DisplayRefreshSelector.IsEnabled = !_applyingDisplaySettings;
+        DisplayOrientationSelector.IsEnabled = !_applyingDisplaySettings;
+        DisplayScaleSelector.IsEnabled = !_applyingDisplaySettings;
+    }
+
+    private async void RefreshDisplaysClicked(object sender, RoutedEventArgs args) =>
+        await RefreshAsync(manual: true);
+    private async void OpenAdvancedDisplayClicked(object sender, RoutedEventArgs args) =>
+        await ShellActionAsync(WindowsShell.OpenAdvancedDisplaySettingsAsync);
+    private async void OpenNightLightClicked(object sender, RoutedEventArgs args) =>
+        await ShellActionAsync(WindowsShell.OpenNightLightSettingsAsync);
+    private async void OpenColorManagementClicked(object sender, RoutedEventArgs args) =>
+        await ShellActionAsync(WindowsShell.OpenColorManagementAsync);
+    private async void OpenDisplayCalibrationClicked(object sender, RoutedEventArgs args) =>
+        await ShellActionAsync(WindowsShell.OpenDisplayCalibrationAsync);
+
+    private sealed record ResolutionChoice(DisplayResolution Value)
+    {
+        public override string ToString() => Format(Value);
+    }
+    private sealed record RefreshChoice(RefreshRate Value)
+    {
+        public override string ToString() => Value.Hertz is { } hz ? $"{hz:0.##} Hz" : "Unavailable";
+    }
+    private sealed record OrientationChoice(DisplayOrientation Value)
+    {
+        public override string ToString() => Value switch
+        {
+            DisplayOrientation.LandscapeFlipped => "Landscape (flipped)",
+            DisplayOrientation.PortraitFlipped => "Portrait (flipped)",
+            _ => Value.ToString()
+        };
+    }
+    private sealed record ScaleChoice(uint Value, bool IsRecommended)
+    {
+        public override string ToString() => IsRecommended
+            ? $"{Value}% (Recommended)" : $"{Value}%";
     }
     private async Task RenderDisplayWallpaperAsync(DisplayPresentation display)
     {

@@ -164,8 +164,15 @@ public partial class App : Microsoft.UI.Xaml.Application
         var displayRecovery = new WindowsDisplayRecoveryService(provider, refreshSource,
             loggerFactory.CreateLogger<WindowsDisplayRecoveryService>());
         window.ConfigureDisplayRecovery(displayRecovery);
-        window.ConfigureDisplayLayout(new DisplayLayoutService(wallpaperProvider, profileApplier, transitions,
-            loggerFactory.CreateLogger<DisplayLayoutService>()));
+        var displayLayout = new DisplayLayoutService(wallpaperProvider, profileApplier, transitions,
+            loggerFactory.CreateLogger<DisplayLayoutService>());
+        window.ConfigureDisplayLayout(displayLayout);
+        var displayModes = new WindowsDisplayModeCatalog(wallpaperProvider);
+        var displayAdvanced = new WindowsDisplayAdvancedInfoProvider(wallpaperProvider);
+        var displayScale = new WindowsScaleService(wallpaperProvider);
+        window.ConfigureDisplaySettings(
+            new DisplaySettingsService(wallpaperProvider, displayModes, displayAdvanced, displayScale),
+            new DisplaySettingsTransactionService(displayModes, displayLayout, displayScale));
         window.StartDiscovery(new DisplayDiscoveryService(wallpaperProvider, refreshSource,
             loggerFactory.CreateLogger<DisplayDiscoveryService>()), profiles, commands, notificationWarning);
 

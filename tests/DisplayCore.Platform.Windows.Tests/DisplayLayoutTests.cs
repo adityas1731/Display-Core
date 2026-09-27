@@ -455,6 +455,82 @@ public sealed class DisplayLayoutTests
     }
 
     [TestMethod]
+    public async Task Layout_service_applies_requested_mode_while_validating_original_mode()
+    {
+        var id = Id();
+        var snapshot = Snapshot(Entry(id, 0, 0, primary: true));
+        var applier = new Applier();
+        var service = new DisplayLayoutService(new Provider(snapshot), applier, new Transitions());
+        var display = snapshot.Displays[0].Display;
+        var target = new DisplayLayoutTarget(id, true, true, display.Position, display.Position,
+            display.Resolution, display.RefreshRate, display.Orientation)
+        {
+            RequestedResolution = new(1280, 720),
+            RequestedRefreshRate = new(60000, 1001),
+            RequestedOrientation = DisplayOrientation.Portrait
+        };
+
+        var result = await service.ApplyAsync(new([target]));
+
+        Assert.IsTrue(result.Succeeded);
+        var applied = applier.Profile!.Displays.Single();
+        Assert.AreEqual(new DisplayResolution(1280, 720), applied.Resolution);
+        Assert.AreEqual(new RefreshRate(60000, 1001), applied.RefreshRate);
+        Assert.AreEqual(DisplayOrientation.Portrait, applied.Orientation);
+    }
+
+    [TestMethod]
+    public async Task Layout_service_rejects_stale_mode_before_requested_mode_mutation()
+    {
+        var id = Id();
+        var baseline = Snapshot(Entry(id, 0, 0, primary: true));
+        var changedEntry = Entry(id, 0, 0, primary: true);
+        changedEntry = changedEntry with
+        {
+            Display = changedEntry.Display with { RefreshRate = new(120, 1) }
+        };
+        var applier = new Applier();
+        var service = new DisplayLayoutService(new Provider(Snapshot(changedEntry)), applier,
+            new Transitions());
+        var display = baseline.Displays[0].Display;
+        var target = new DisplayLayoutTarget(id, true, true, display.Position, display.Position,
+            display.Resolution, display.RefreshRate, display.Orientation)
+        {
+            RequestedResolution = new(1280, 720), RequestedRefreshRate = new(60, 1)
+        };
+
+        var result = await service.ApplyAsync(new([target]));
+
+        Assert.AreEqual(ProfileApplyStatus.FailedBeforeMutation, result.ApplyResult.Status);
+        Assert.IsNull(applier.Profile);
+    }
+
+    [TestMethod]
+    public async Task Layout_service_rejects_stale_route_fingerprint_before_native_apply()
+    {
+        var id = Id();
+        var entry = Entry(id, 0, 0, primary: true) with
+        {
+            ConnectionEvidence = new(DisplayConnection.DisplayPort, "monitor", "adapter",
+                "target-adapter", @"\\.\DISPLAY1", 0, 1, 0) { SourceAdapterId = "source-adapter" }
+        };
+        var snapshot = Snapshot(entry);
+        var applier = new Applier();
+        var service = new DisplayLayoutService(new Provider(snapshot), applier, new Transitions());
+        var display = entry.Display;
+        var target = new DisplayLayoutTarget(id, true, true, display.Position, display.Position,
+            display.Resolution, display.RefreshRate, display.Orientation)
+        {
+            RouteFingerprint = "stale-route"
+        };
+
+        var result = await service.ApplyAsync(new([target]));
+
+        Assert.AreEqual(ProfileApplyStatus.FailedBeforeMutation, result.ApplyResult.Status);
+        Assert.IsNull(applier.Profile);
+    }
+
+    [TestMethod]
     public async Task Layout_service_canonicalizes_small_native_gap_before_apply_without_weakening_verification()
     {
         var primary = Id(); var secondary = Id();

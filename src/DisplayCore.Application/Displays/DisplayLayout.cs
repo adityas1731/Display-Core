@@ -14,7 +14,17 @@ public sealed record DisplayLayoutTarget(
     DesktopPosition RequestedPosition,
     DisplayResolution Resolution,
     RefreshRate RefreshRate,
-    DisplayOrientation Orientation);
+    DisplayOrientation Orientation)
+{
+    public DisplayResolution? RequestedResolution { get; init; }
+    public RefreshRate? RequestedRefreshRate { get; init; }
+    public DisplayOrientation? RequestedOrientation { get; init; }
+    public string? RouteFingerprint { get; init; }
+
+    public DisplayResolution EffectiveResolution => RequestedResolution ?? Resolution;
+    public RefreshRate EffectiveRefreshRate => RequestedRefreshRate ?? RefreshRate;
+    public DisplayOrientation EffectiveOrientation => RequestedOrientation ?? Orientation;
+}
 
 public sealed record DisplayLayoutRequest(IReadOnlyList<DisplayLayoutTarget> Displays);
 
@@ -83,9 +93,9 @@ public sealed class DisplayLayoutService(
                     target.Primary,
                     new DesktopPosition(target.RequestedPosition.X - primary.X,
                         target.RequestedPosition.Y - primary.Y),
-                    target.Resolution,
-                    target.RefreshRate,
-                    target.Orientation)).ToArray(), now, now);
+                    target.EffectiveResolution,
+                    target.EffectiveRefreshRate,
+                    target.EffectiveOrientation)).ToArray(), now, now);
 
             var known = current.KnownDisplays.Select(item => item.Display).ToArray();
             if (profile.Displays.Any(target => known.All(item => item.Id != target.DisplayId)))
@@ -155,7 +165,7 @@ public sealed class DisplayLayoutService(
 
     private static DisplayLayoutRectangle ToRectangle(DisplayLayoutTarget target)
     {
-        var size = DisplayLayoutGeometry.LogicalSize(target.Resolution, target.Orientation);
+        var size = DisplayLayoutGeometry.LogicalSize(target.EffectiveResolution, target.EffectiveOrientation);
         return new(target.DisplayId, target.RequestedPosition.X, target.RequestedPosition.Y,
             size.Width, size.Height);
     }
@@ -173,7 +183,10 @@ public sealed class DisplayLayoutService(
                     $"Active display '{entry.Display.Name}' does not have a unique trusted persistent identity.");
             targets.Add(new(id, entry.Display.IsPrimary, entry.Display.IsPrimary,
                 entry.Display.Position, entry.Display.Position,
-                entry.Display.Resolution, entry.Display.RefreshRate, entry.Display.Orientation));
+                entry.Display.Resolution, entry.Display.RefreshRate, entry.Display.Orientation)
+            {
+                RouteFingerprint = DisplayRouteFingerprint.Create(entry.ConnectionEvidence)
+            });
         }
         return (targets, ProfileApplyStatus.Applied, null);
     }
@@ -188,7 +201,10 @@ public sealed class DisplayLayoutService(
             if (current is null) return $"Display {target.DisplayId} is no longer active.";
             if (current.Primary != target.OriginalPrimary || current.OriginalPosition != target.OriginalPosition
                 || current.Resolution != target.Resolution || current.RefreshRate != target.RefreshRate
-                || current.Orientation != target.Orientation)
+                || current.Orientation != target.Orientation
+                || target.RouteFingerprint is not null
+                && !string.Equals(target.RouteFingerprint, current.RouteFingerprint,
+                    StringComparison.OrdinalIgnoreCase))
                 return $"Display {target.DisplayId} changed mode, position, orientation, or primary state.";
         }
         return null;

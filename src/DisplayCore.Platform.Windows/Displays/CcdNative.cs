@@ -120,6 +120,40 @@ internal static class CcdNative
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DevicePath;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AdvancedColorInfo
+    {
+        public Header Header;
+        public uint Value;
+        public uint ColorEncoding;
+        public uint BitsPerColorChannel;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TargetPreferredMode
+    {
+        public Header Header;
+        public uint Width;
+        public uint Height;
+        public TargetMode TargetMode;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SourceDpiScaleGet
+    {
+        public Header Header;
+        public int MinimumRelativeStep;
+        public int CurrentRelativeStep;
+        public int MaximumRelativeStep;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SourceDpiScaleSet
+    {
+        public Header Header;
+        public int RelativeStep;
+    }
+
     internal static Header CreateHeader<T>(uint type, Luid adapter, uint id) where T : struct
         => new() { Type = type, Size = (uint)Marshal.SizeOf<T>(), Adapter = adapter, Id = id };
 
@@ -146,4 +180,16 @@ internal static class CcdNative
 
     [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
     internal static extern int GetAdapterName(ref AdapterName request);
+
+    [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
+    internal static extern int GetAdvancedColorInfo(ref AdvancedColorInfo request);
+
+    [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
+    internal static extern int GetTargetPreferredMode(ref TargetPreferredMode request);
+
+    [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
+    internal static extern int GetSourceDpiScale(ref SourceDpiScaleGet request);
+
+    [DllImport("user32.dll", EntryPoint = "DisplayConfigSetDeviceInfo")]
+    internal static extern int SetSourceDpiScale(ref SourceDpiScaleSet request);
 }
