@@ -22,6 +22,40 @@ public sealed record DisplayAdvancedInfo(
     string? Connector = null,
     string? DynamicRefreshState = null);
 
+public enum AdvancedColorMode
+{
+    Unknown,
+    Sdr,
+    WideColorGamut,
+    Hdr
+}
+
+public sealed record AdvancedColorCapability(
+    bool IsKnown,
+    bool? HdrSupported,
+    bool? HdrEnabled,
+    bool WideColorSupported,
+    bool? WideColorEnabled,
+    AdvancedColorMode ActiveMode,
+    uint? SdrWhiteLevelNits,
+    uint? BitsPerColorChannel,
+    string? ColorEncoding,
+    string? ColorSpace,
+    bool CanSetHdr,
+    string? RouteToken = null,
+    string? UnavailableReason = null)
+{
+    public static AdvancedColorCapability Unknown(string? reason = null) =>
+        new(false, null, null, false, null, AdvancedColorMode.Unknown,
+            null, null, null, null, false, UnavailableReason: reason);
+}
+
+public interface IAdvancedColorService
+{
+    Task<AdvancedColorCapability> GetAsync(DisplayIdentity displayId,
+        CancellationToken cancellationToken = default);
+}
+
 public sealed record WindowsScaleCapability(
     bool IsSupported,
     uint? CurrentPercent = null,
@@ -58,7 +92,8 @@ public sealed record DisplaySettingsSnapshot(
     DisplayModeCatalogResult ModeCatalog,
     DisplayAdvancedInfo Advanced,
     IReadOnlyList<DisplayLayoutTarget> BaselineTopology,
-    WindowsScaleCapability? Scale = null);
+    WindowsScaleCapability? Scale = null,
+    AdvancedColorCapability? AdvancedColor = null);
 
 public interface IDisplayModeCatalog
 {
@@ -95,7 +130,8 @@ public sealed class DisplaySettingsService(
     IDisplayProvider displays,
     IDisplayModeCatalog modes,
     IDisplayAdvancedInfoProvider advanced,
-    IWindowsScaleService? scale = null) : IDisplaySettingsService
+    IWindowsScaleService? scale = null,
+    IAdvancedColorService? advancedColor = null) : IDisplaySettingsService
 {
     public async Task<DisplaySettingsSnapshot> GetAsync(DisplayIdentity displayId,
         CancellationToken cancellationToken = default)
@@ -132,9 +168,12 @@ public sealed class DisplaySettingsService(
         var scaleCapability = scale is null
             ? WindowsScaleCapability.Unsupported("Experimental Windows scale integration is unavailable.")
             : await scale.GetAsync(displayId, cancellationToken);
+        var colorCapability = advancedColor is null
+            ? AdvancedColorCapability.Unknown("Advanced Color integration is unavailable.")
+            : await advancedColor.GetAsync(displayId, cancellationToken);
         var current = selected.Display;
         return new(displayId, current.Resolution, current.RefreshRate, current.Orientation,
-            modeCatalog, information, baseline, scaleCapability);
+            modeCatalog, information, baseline, scaleCapability, colorCapability);
     }
 }
 

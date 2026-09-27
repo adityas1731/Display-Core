@@ -31,6 +31,8 @@ public sealed class DisplaySettingsCandidate
     public bool HasEditableScale => _baseline.Scale is { IsSupported: true, CurrentPercent: not null,
         RecommendedPercent: not null, RouteToken: not null } && SupportedScalePercents.Count > 0;
     public DisplayAdvancedInfo Advanced => _baseline.Advanced;
+    public AdvancedColorCapability AdvancedColor => _baseline.AdvancedColor
+        ?? AdvancedColorCapability.Unknown();
     public IReadOnlyList<DisplayResolution> Resolutions => _baseline.ModeCatalog.Modes
         .Select(mode => ResolutionForOrientation(mode.Resolution, Orientation)).Distinct()
         .OrderByDescending(mode => mode.Width * (ulong)mode.Height)
@@ -330,7 +332,14 @@ public sealed record DisplaySettingsFingerprint(
             snapshot.Advanced.AdapterName, snapshot.Advanced.Connector,
             snapshot.Advanced.DynamicRefreshState,
             snapshot.Scale?.RecommendedPercent,
-            string.Join(",", snapshot.Scale?.Options ?? []));
+            string.Join(",", snapshot.Scale?.Options ?? []),
+            snapshot.AdvancedColor?.IsKnown, snapshot.AdvancedColor?.HdrSupported,
+            snapshot.AdvancedColor?.HdrEnabled, snapshot.AdvancedColor?.WideColorSupported,
+            snapshot.AdvancedColor?.WideColorEnabled, snapshot.AdvancedColor?.ActiveMode,
+            snapshot.AdvancedColor?.SdrWhiteLevelNits,
+            snapshot.AdvancedColor?.BitsPerColorChannel,
+            snapshot.AdvancedColor?.ColorEncoding, snapshot.AdvancedColor?.ColorSpace,
+            snapshot.AdvancedColor?.CanSetHdr, snapshot.AdvancedColor?.RouteToken);
         return new(snapshot.DisplayId, snapshot.Resolution, snapshot.RefreshRate,
             snapshot.Orientation, snapshot.Scale?.IsSupported == true,
             snapshot.Scale?.CurrentPercent, snapshot.Scale?.RouteToken,

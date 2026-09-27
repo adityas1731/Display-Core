@@ -172,8 +172,11 @@ public partial class App : Microsoft.UI.Xaml.Application
         var displayAdvanced = new WindowsDisplayAdvancedInfoProvider(wallpaperProvider);
         var displayScale = new WindowsScaleService(wallpaperProvider,
             loggerFactory.CreateLogger<WindowsScaleService>());
+        var advancedColor = new WindowsAdvancedColorService(wallpaperProvider,
+            loggerFactory.CreateLogger<WindowsAdvancedColorService>());
         window.ConfigureDisplaySettings(
-            new DisplaySettingsService(wallpaperProvider, displayModes, displayAdvanced, displayScale),
+            new DisplaySettingsService(wallpaperProvider, displayModes, displayAdvanced,
+                displayScale, advancedColor),
             new DisplaySettingsTransactionService(displayModes, displayLayout, displayScale,
                 loggerFactory.CreateLogger<DisplaySettingsTransactionService>()));
         window.StartDiscovery(new DisplayDiscoveryService(wallpaperProvider, refreshSource,

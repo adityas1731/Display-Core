@@ -356,6 +356,13 @@
         <StackPanel Grid.Column="1" Spacing="10" MaxWidth="620" HorizontalAlignment="Left">
          <TextBlock Text="Advanced" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/>
          <StackPanel x:Name="DisplayAdvancedDetails" Spacing="7"/>
+         <TextBlock Text="Color" Margin="0,6,0,0"
+                    Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/>
+         <StackPanel x:Name="DisplayColorDetails" Spacing="7"/>
+         <Button Click="OpenHdrSettingsClicked" HorizontalAlignment="Left"
+                 Style="{StaticResource DisplayCoreQuietButtonStyle}">
+          <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="Open HDR settings"/><Viewbox Width="12" Height="12"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel>
+         </Button>
          <Grid ColumnSpacing="4" RowSpacing="2" HorizontalAlignment="Left">
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>

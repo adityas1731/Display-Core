@@ -618,18 +618,36 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                 SettingsProperty(DisplayAdvancedDetails, "Desktop resolution", Format(desktop));
             if (info.ActiveSignalResolution is { } signal)
                 SettingsProperty(DisplayAdvancedDetails, "Active signal resolution", Format(signal));
-            if (info.BitsPerColorChannel is { } bits)
-                SettingsProperty(DisplayAdvancedDetails, "Bit depth", $"{bits}-bit");
-            if (!string.IsNullOrWhiteSpace(info.ColorEncoding))
-                SettingsProperty(DisplayAdvancedDetails, "Color format", info.ColorEncoding!);
-            if (!string.IsNullOrWhiteSpace(info.ColorSpace))
-                SettingsProperty(DisplayAdvancedDetails, "Color space", info.ColorSpace!);
             if (!string.IsNullOrWhiteSpace(info.AdapterName))
                 SettingsProperty(DisplayAdvancedDetails, "GPU", info.AdapterName!);
             if (!string.IsNullOrWhiteSpace(info.Connector))
                 SettingsProperty(DisplayAdvancedDetails, "Connector", info.Connector!);
             if (!string.IsNullOrWhiteSpace(info.DynamicRefreshState))
                 SettingsProperty(DisplayAdvancedDetails, "Dynamic refresh", info.DynamicRefreshState!);
+            DisplayColorDetails.Children.Clear();
+            var color = candidate.AdvancedColor;
+            var hdr = !color.IsKnown ? "Unknown" : color.HdrSupported switch
+            {
+                true when color.HdrEnabled == true => "On",
+                true => "Supported · Off",
+                false => "Unsupported",
+                _ => "Unknown"
+            };
+            SettingsProperty(DisplayColorDetails, "HDR", hdr);
+            if (color.WideColorSupported)
+                SettingsProperty(DisplayColorDetails, "Wide color",
+                    color.WideColorEnabled == true ? "On" : "Supported · Off");
+            if (color.SdrWhiteLevelNits is { } white)
+                SettingsProperty(DisplayColorDetails, "SDR white level", $"{white} nits");
+            var colorBits = color.BitsPerColorChannel ?? info.BitsPerColorChannel;
+            if (colorBits is { } bits)
+                SettingsProperty(DisplayColorDetails, "Bit depth", $"{bits}-bit");
+            var encoding = color.ColorEncoding ?? info.ColorEncoding;
+            if (!string.IsNullOrWhiteSpace(encoding))
+                SettingsProperty(DisplayColorDetails, "Color format", encoding!);
+            var colorSpace = color.ColorSpace ?? info.ColorSpace;
+            if (!string.IsNullOrWhiteSpace(colorSpace))
+                SettingsProperty(DisplayColorDetails, "Color space", colorSpace!);
             UpdateDisplaySettingsActions();
         }
         finally { _updatingDisplaySettingsUi = false; }
@@ -987,6 +1005,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         await ShellActionAsync(WindowsShell.OpenAdvancedDisplaySettingsAsync);
     private async void OpenNightLightClicked(object sender, RoutedEventArgs args) =>
         await ShellActionAsync(WindowsShell.OpenNightLightSettingsAsync);
+    private async void OpenHdrSettingsClicked(object sender, RoutedEventArgs args) =>
+        await ShellActionAsync(WindowsShell.OpenHdrSettingsAsync);
     private async void OpenColorManagementClicked(object sender, RoutedEventArgs args) =>
         await ShellActionAsync(WindowsShell.OpenColorManagementAsync);
     private async void OpenDisplayCalibrationClicked(object sender, RoutedEventArgs args) =>

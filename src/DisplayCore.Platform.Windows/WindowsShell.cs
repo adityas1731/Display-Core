@@ -18,6 +18,8 @@ public static class WindowsShell
     { if (!await Launcher.LaunchUriAsync(AdvancedDisplaySettingsUri)) throw new IOException("Advanced Display Settings could not be opened."); }
     public static async Task OpenNightLightSettingsAsync()
     { if (!await Launcher.LaunchUriAsync(NightLightSettingsUri)) throw new IOException("Night light Settings could not be opened."); }
+    public static async Task OpenHdrSettingsAsync()
+    { if (!await Launcher.LaunchUriAsync(AdvancedDisplaySettingsUri)) throw new IOException("HDR Settings could not be opened."); }
     public static Task OpenColorManagementAsync()
     {
         var start = new System.Diagnostics.ProcessStartInfo("control.exe",

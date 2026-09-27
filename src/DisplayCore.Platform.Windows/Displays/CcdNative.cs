@@ -130,6 +130,23 @@ internal static class CcdNative
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal struct AdvancedColorInfo2
+    {
+        public Header Header;
+        public uint Value;
+        public uint ColorEncoding;
+        public uint BitsPerColorChannel;
+        public uint ActiveColorMode;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SdrWhiteLevel
+    {
+        public Header Header;
+        public uint Value;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct TargetPreferredMode
     {
         public Header Header;
@@ -183,6 +200,12 @@ internal static class CcdNative
 
     [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
     internal static extern int GetAdvancedColorInfo(ref AdvancedColorInfo request);
+
+    [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
+    internal static extern int GetAdvancedColorInfo2(ref AdvancedColorInfo2 request);
+
+    [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
+    internal static extern int GetSdrWhiteLevel(ref SdrWhiteLevel request);
 
     [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
     internal static extern int GetTargetPreferredMode(ref TargetPreferredMode request);
