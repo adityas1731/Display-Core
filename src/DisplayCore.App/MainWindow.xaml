@@ -309,7 +309,8 @@
                     Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-         <Button Content="Reset" x:Name="ResetDisplaySettingsButton" Click="ResetDisplaySettingsClicked"
+         <Button Content="Revert" x:Name="ResetDisplaySettingsButton" Click="ResetDisplaySettingsClicked"
+                 ToolTipService.ToolTip="Restore the latest verified settings"
                  IsEnabled="False" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"/>
          <Button Content="Apply display settings" x:Name="ApplyDisplaySettingsButton"
                  Click="ApplyDisplaySettingsClicked" IsEnabled="False"

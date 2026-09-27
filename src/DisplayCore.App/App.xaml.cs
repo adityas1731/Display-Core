@@ -87,6 +87,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
 
         var window = new MainWindow();
+        window.ConfigureLogging(loggerFactory.CreateLogger<MainWindow>());
         var aliases = new DisplayAliases(new JsonDisplayAliasStore(JsonDisplayAliasStore.DefaultPath));
         try { await aliases.LoadAsync(); }
         catch (DisplayAliasException exception) { _logger.LogWarning(exception, "Display names could not be loaded."); }
@@ -169,10 +170,12 @@ public partial class App : Microsoft.UI.Xaml.Application
         window.ConfigureDisplayLayout(displayLayout);
         var displayModes = new WindowsDisplayModeCatalog(wallpaperProvider);
         var displayAdvanced = new WindowsDisplayAdvancedInfoProvider(wallpaperProvider);
-        var displayScale = new WindowsScaleService(wallpaperProvider);
+        var displayScale = new WindowsScaleService(wallpaperProvider,
+            loggerFactory.CreateLogger<WindowsScaleService>());
         window.ConfigureDisplaySettings(
             new DisplaySettingsService(wallpaperProvider, displayModes, displayAdvanced, displayScale),
-            new DisplaySettingsTransactionService(displayModes, displayLayout, displayScale));
+            new DisplaySettingsTransactionService(displayModes, displayLayout, displayScale,
+                loggerFactory.CreateLogger<DisplaySettingsTransactionService>()));
         window.StartDiscovery(new DisplayDiscoveryService(wallpaperProvider, refreshSource,
             loggerFactory.CreateLogger<DisplayDiscoveryService>()), profiles, commands, notificationWarning);
 

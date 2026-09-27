@@ -1,6 +1,8 @@
 using DisplayCore.Application.Presentation;
 using DisplayCore.Application.Profiles;
 using DisplayCore.Core.Displays;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DisplayCore.Application.Displays;
 
@@ -85,6 +87,8 @@ public interface IDisplaySettingsTransactionService
 {
     Task<DisplaySettingsApplyResult> ApplyAsync(DisplaySettingsCandidate candidate,
         CancellationToken cancellationToken = default);
+    Task<DisplaySettingsApplyResult> RevertAsync(DisplaySettingsCandidate candidate,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed class DisplaySettingsService(
@@ -148,17 +152,34 @@ public static class DisplayRouteFingerprint
 public sealed class DisplaySettingsTransactionService(
     IDisplayModeCatalog modes,
     IDisplayLayoutService layouts,
-    IWindowsScaleService? scale = null) : IDisplaySettingsTransactionService
+    IWindowsScaleService? scale = null,
+    ILogger<DisplaySettingsTransactionService>? logger = null) : IDisplaySettingsTransactionService
 {
+    private readonly ILogger<DisplaySettingsTransactionService> _logger = logger
+        ?? NullLogger<DisplaySettingsTransactionService>.Instance;
+
     public async Task<DisplaySettingsApplyResult> ApplyAsync(DisplaySettingsCandidate candidate,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(candidate);
+        if (candidate.ScaleIsDirty)
+        {
+            var scaleOptions = candidate.SupportedScalePercents.ToArray();
+            var recommendedIndex = Array.IndexOf(scaleOptions,
+                candidate.RecommendedScalePercent ?? 0);
+            var currentIndex = Array.IndexOf(scaleOptions,
+                candidate.BaselineScalePercent ?? 0);
+            var requestedIndex = Array.IndexOf(scaleOptions, candidate.ScalePercent ?? 0);
+            _logger.LogInformation(
+                "SCALE candidate display={DisplayId}; current={CurrentPercent}; requested={RequestedPercent}; recommended={RecommendedPercent}; currentRelative={CurrentRelative}; requestedRelative={RequestedRelative}.",
+                candidate.DisplayId, candidate.BaselineScalePercent, candidate.ScalePercent,
+                candidate.RecommendedScalePercent, currentIndex - recommendedIndex,
+                requestedIndex - recommendedIndex);
+        }
         if (candidate.ModeIsDirty)
         {
             var freshModes = await modes.GetModesAsync(candidate.DisplayId, cancellationToken);
-            if (!freshModes.Modes.Any(mode => mode.Resolution == candidate.Resolution
-                    && mode.RefreshRate == candidate.RefreshRate))
+            if (!candidate.IsSupportedBy(freshModes))
                 return new(new(ProfileApplyStatus.FailedBeforeMutation,
                     ["No native mutation was attempted by DisplayCore.",
                         "The selected resolution and refresh-rate combination is no longer supported."]));
@@ -178,9 +199,17 @@ public sealed class DisplaySettingsTransactionService(
                 || !string.Equals(freshScale.RouteToken, candidate.ScaleRouteToken,
                     StringComparison.Ordinal)
                 || !freshScale.Options.Contains(candidate.ScalePercent!.Value))
+            {
+                _logger.LogWarning(
+                    "SCALE preflight display={DisplayId}; capability={Capability}; routeStatus=stale-or-unsupported.",
+                    candidate.DisplayId, freshScale.IsSupported ? "supported" : "unsupported");
                 return new(new(ProfileApplyStatus.FailedBeforeMutation,
                     ["No native mutation was attempted by DisplayCore.",
                         "The display topology, source route, or Windows scale changed while it was being edited."]));
+            }
+            _logger.LogInformation(
+                "SCALE preflight display={DisplayId}; capability=supported; routeStatus=resolved; fingerprintStatus=matched.",
+                candidate.DisplayId);
         }
 
         DisplayLayoutResult? modeResult = null;
@@ -202,7 +231,7 @@ public sealed class DisplaySettingsTransactionService(
                     StringComparison.Ordinal)
                 || !freshScale.Options.Contains(candidate.ScalePercent!.Value))
             {
-                var rollback = await layouts.ApplyAsync(candidate.CreateBaselineRequest(), cancellationToken);
+                var rollback = await layouts.ApplyAsync(candidate.CreateRevertRequest(), cancellationToken);
                 return new(new(rollback.Succeeded ? ProfileApplyStatus.RolledBack
                         : ProfileApplyStatus.RollbackFailed,
                     ["The display source route changed after the display mode was applied.",
@@ -212,10 +241,15 @@ public sealed class DisplaySettingsTransactionService(
             }
         }
 
+        _logger.LogInformation("SCALE apply display={DisplayId}; requested={RequestedPercent}.",
+            candidate.DisplayId, candidate.ScalePercent);
         var scaleResult = await scale!.SetAsync(candidate.DisplayId, freshScale!.RouteToken!,
             candidate.ScalePercent!.Value, cancellationToken);
         if (scaleResult.Succeeded)
         {
+            _logger.LogInformation(
+                "SCALE verify display={DisplayId}; requested={RequestedPercent}; success=true.",
+                candidate.DisplayId, candidate.ScalePercent);
             var diagnostics = (modeResult?.ApplyResult.Diagnostics ?? [])
                 .Concat(scaleResult.Diagnostics).ToArray();
             return new(new(ProfileApplyStatus.Applied, diagnostics,
@@ -223,6 +257,9 @@ public sealed class DisplaySettingsTransactionService(
         }
 
         var diagnosticsOnFailure = scaleResult.Diagnostics.ToList();
+        _logger.LogWarning(
+            "SCALE verify display={DisplayId}; requested={RequestedPercent}; success=false; diagnostics={Diagnostics}.",
+            candidate.DisplayId, candidate.ScalePercent, string.Join(" | ", scaleResult.Diagnostics));
         var rollbackCapability = await scale.GetAsync(candidate.DisplayId, cancellationToken);
         var scaleRollback = rollbackCapability.IsSupported
             && string.Equals(rollbackCapability.SourceRouteToken, candidate.ScaleSourceRouteToken,
@@ -231,11 +268,15 @@ public sealed class DisplaySettingsTransactionService(
                 candidate.BaselineScalePercent!.Value, cancellationToken)
             : new WindowsScaleSetResult(false, false, false,
                 ["The display source route changed before scale rollback."]);
+        _logger.Log(scaleRollback.Succeeded ? LogLevel.Information : LogLevel.Warning,
+            "SCALE rollback display={DisplayId}; baseline={BaselinePercent}; success={Succeeded}; diagnostics={Diagnostics}.",
+            candidate.DisplayId, candidate.BaselineScalePercent, scaleRollback.Succeeded,
+            string.Join(" | ", scaleRollback.Diagnostics));
         diagnosticsOnFailure.AddRange(scaleRollback.Diagnostics.Select(item => "Scale rollback: " + item));
         var modeRollbackSucceeded = true;
         if (modeResult is not null)
         {
-            var modeRollback = await layouts.ApplyAsync(candidate.CreateBaselineRequest(), cancellationToken);
+            var modeRollback = await layouts.ApplyAsync(candidate.CreateRevertRequest(), cancellationToken);
             modeRollbackSucceeded = modeRollback.Succeeded;
             diagnosticsOnFailure.AddRange(modeRollback.ApplyResult.Diagnostics
                 .Select(item => "Display-mode rollback: " + item));
@@ -244,5 +285,54 @@ public sealed class DisplaySettingsTransactionService(
         return new(new(rollbackSucceeded ? ProfileApplyStatus.RolledBack : ProfileApplyStatus.RollbackFailed,
             diagnosticsOnFailure, NativeMutationAttempted: true, RollbackAttempted: true,
             RollbackSucceeded: rollbackSucceeded, FinalTopologyVerified: rollbackSucceeded));
+    }
+
+    public async Task<DisplaySettingsApplyResult> RevertAsync(DisplaySettingsCandidate candidate,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        var diagnostics = new List<string>();
+        var scaleSucceeded = true;
+        var scaleAttempted = false;
+        if (candidate.ScaleIsDirty)
+        {
+            scaleAttempted = true;
+            var capability = scale is null
+                ? WindowsScaleCapability.Unsupported("Windows scale integration is unavailable.")
+                : await scale.GetAsync(candidate.DisplayId, cancellationToken);
+            if (!capability.IsSupported
+                || capability.RouteToken is null
+                || candidate.BaselineScalePercent is null
+                || !string.Equals(capability.SourceRouteToken,
+                    candidate.ScaleSourceRouteToken, StringComparison.Ordinal))
+            {
+                scaleSucceeded = false;
+                diagnostics.Add("The display source route changed before scale restoration.");
+            }
+            else
+            {
+                var result = await scale!.SetAsync(candidate.DisplayId, capability.RouteToken,
+                    candidate.BaselineScalePercent.Value, cancellationToken);
+                scaleSucceeded = result.Succeeded;
+                diagnostics.AddRange(result.Diagnostics.Select(item => "Scale restoration: " + item));
+            }
+        }
+
+        DisplayLayoutResult? modeResult = null;
+        if (candidate.ModeIsDirty)
+        {
+            modeResult = await layouts.ApplyAsync(candidate.CreateRevertRequest(), cancellationToken);
+            diagnostics.AddRange(modeResult.ApplyResult.Diagnostics
+                .Select(item => "Display-mode restoration: " + item));
+        }
+        var succeeded = scaleSucceeded && (modeResult?.Succeeded ?? true);
+        _logger.Log(succeeded ? LogLevel.Information : LogLevel.Warning,
+            "Display-settings safety restoration display={DisplayId}; modeAttempted={ModeAttempted}; scaleAttempted={ScaleAttempted}; success={Succeeded}.",
+            candidate.DisplayId, candidate.ModeIsDirty, scaleAttempted, succeeded);
+        return new(new(succeeded ? ProfileApplyStatus.Applied : ProfileApplyStatus.RollbackFailed,
+            diagnostics, NativeMutationAttempted: scaleAttempted
+                || modeResult?.ApplyResult.NativeMutationAttempted == true,
+            RollbackAttempted: true, RollbackSucceeded: succeeded,
+            FinalTopologyVerified: succeeded));
     }
 }

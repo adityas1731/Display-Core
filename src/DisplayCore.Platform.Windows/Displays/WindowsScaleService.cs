@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using DisplayCore.Application.Displays;
 using DisplayCore.Core.Displays;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DisplayCore.Platform.Windows.Displays;
 
@@ -22,13 +24,17 @@ public sealed class WindowsScaleService : IWindowsScaleService
         [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
     private readonly IDisplayProvider _displays;
     private readonly IWindowsScaleBackend _backend;
+    private readonly ILogger<WindowsScaleService> _logger;
 
-    public WindowsScaleService(IDisplayProvider displays) : this(displays, new WindowsScaleBackend()) { }
+    public WindowsScaleService(IDisplayProvider displays,
+        ILogger<WindowsScaleService>? logger = null) : this(displays, new WindowsScaleBackend(), logger) { }
 
-    internal WindowsScaleService(IDisplayProvider displays, IWindowsScaleBackend backend)
+    internal WindowsScaleService(IDisplayProvider displays, IWindowsScaleBackend backend,
+        ILogger<WindowsScaleService>? logger = null)
     {
         _displays = displays;
         _backend = backend;
+        _logger = logger ?? NullLogger<WindowsScaleService>.Instance;
     }
 
     public async Task<WindowsScaleCapability> GetAsync(DisplayIdentity displayId,
@@ -37,11 +43,22 @@ public sealed class WindowsScaleService : IWindowsScaleService
         try
         {
             var resolved = await ResolveAsync(displayId, cancellationToken);
-            return Map(_backend.Probe(resolved.Entry.ConnectionEvidence), resolved.TopologyToken);
+            var probe = _backend.Probe(resolved.Entry.ConnectionEvidence);
+            var capability = Map(probe, resolved.TopologyToken);
+            _logger.Log(capability.IsSupported ? LogLevel.Information : LogLevel.Warning,
+                "SCALE capability display={DisplayId}; result={Result}; current={CurrentPercent}; recommended={RecommendedPercent}; minimum={MinimumPercent}; maximum={MaximumPercent}; routeStatus={RouteStatus}.",
+                displayId, capability.IsSupported ? "supported" : "unsupported",
+                capability.CurrentPercent, capability.RecommendedPercent,
+                capability.Options.FirstOrDefault(), capability.Options.LastOrDefault(),
+                probe is null ? "unresolved" : "resolved");
+            return capability;
         }
         catch (Exception exception) when (exception is DisplayDiscoveryException
             or ExternalException or InvalidOperationException)
         {
+            _logger.LogWarning(exception,
+                "SCALE capability display={DisplayId}; result=unsupported; routeStatus=unresolved.",
+                displayId);
             return WindowsScaleCapability.Unsupported(exception.Message);
         }
     }
@@ -57,9 +74,19 @@ public sealed class WindowsScaleService : IWindowsScaleService
             var beforeProbe = _backend.Probe(before.Entry.ConnectionEvidence);
             var capability = Map(beforeProbe, before.TopologyToken);
             if (!capability.IsSupported || beforeProbe is null)
+            {
+                _logger.LogWarning(
+                    "SCALE preflight display={DisplayId}; capability=unsupported; routeStatus=unresolved.",
+                    displayId);
                 return Failure(false, "Windows scale is unsupported for the current display route.");
+            }
             if (!string.Equals(capability.RouteToken, expectedRouteToken, StringComparison.Ordinal))
+            {
+                _logger.LogWarning(
+                    "SCALE preflight display={DisplayId}; capability=supported; routeStatus=stale; fingerprintStatus=mismatch.",
+                    displayId);
                 return Failure(false, "The display source route changed while Windows scale was being edited.");
+            }
             var optionIndex = Array.IndexOf(ScaleSteps, requestedPercent);
             var recommendedIndex = -beforeProbe.MinimumRelativeStep;
             var requestedRelative = optionIndex - recommendedIndex;
@@ -69,10 +96,18 @@ public sealed class WindowsScaleService : IWindowsScaleService
                 return Failure(false, "The requested Windows scale is no longer supported.");
 
             mutationAttempted = true;
+            _logger.LogInformation(
+                "SCALE apply display={DisplayId}; requested={RequestedPercent}; requestedRelative={RequestedRelative}.",
+                displayId, requestedPercent, requestedRelative);
             var setResult = _backend.Set(before.Entry.ConnectionEvidence,
                 beforeProbe.RouteToken, requestedRelative);
             if (setResult != 0)
+            {
+                _logger.LogWarning(
+                    "SCALE apply display={DisplayId}; requested={RequestedPercent}; setterResult={SetterResult}.",
+                    displayId, requestedPercent, setResult);
                 return Failure(true, $"Windows rejected the scale change (error {setResult}).");
+            }
 
             var afterResolved = await ResolveAsync(displayId, cancellationToken);
             var afterProbe = _backend.Probe(afterResolved.Entry.ConnectionEvidence);
@@ -84,14 +119,25 @@ public sealed class WindowsScaleService : IWindowsScaleService
                     StringComparison.Ordinal))
                 return Failure(true, "The display source route changed before scale verification.");
             if (after.CurrentPercent != requestedPercent)
+            {
+                _logger.LogWarning(
+                    "SCALE verify display={DisplayId}; requested={RequestedPercent}; observed={ObservedPercent}; success=false.",
+                    displayId, requestedPercent, after.CurrentPercent);
                 return Failure(true,
                     $"Windows reported {after.CurrentPercent?.ToString() ?? "an unknown value"}% after {requestedPercent}% was requested.");
+            }
+            _logger.LogInformation(
+                "SCALE verify display={DisplayId}; requested={RequestedPercent}; observed={ObservedPercent}; success=true.",
+                displayId, requestedPercent, after.CurrentPercent);
             return new(true, true, true,
                 [$"Windows scale was set to {requestedPercent}% and verified on the current source route."]);
         }
         catch (Exception exception) when (exception is DisplayDiscoveryException
             or ExternalException or InvalidOperationException)
         {
+            _logger.LogWarning(exception,
+                "SCALE operation display={DisplayId}; requested={RequestedPercent}; mutationAttempted={MutationAttempted}; success=false.",
+                displayId, requestedPercent, mutationAttempted);
             return Failure(mutationAttempted, exception.Message);
         }
     }

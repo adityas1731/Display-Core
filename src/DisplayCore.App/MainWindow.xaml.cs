@@ -20,6 +20,8 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Windowing;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Windows.UI.ViewManagement;
 
 namespace DisplayCore.App;
@@ -31,6 +33,10 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private readonly DashboardRecencyPresentation _dashboardRecency = new();
     private readonly RefreshInteractionState _refreshState = new();
     private readonly DispatcherTimer _relativeTimer = new() { Interval = TimeSpan.FromSeconds(10) };
+    private readonly DispatcherTimer _displaySettingsConfirmationTimer = new()
+        { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DisplaySettingsConfirmationState _displaySettingsConfirmation = new();
+    private readonly List<DisplaySettingsConfirmationWindow> _displaySettingsConfirmationWindows = [];
     private readonly SemaphoreSlim _themeGate = new(1, 1);
     private readonly WindowsWindowSizeGuard _windowSizeGuard;
     private DisplayDiscoveryService? _discovery;
@@ -41,9 +47,12 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private IDisplaySettingsService? _displaySettings;
     private IDisplaySettingsTransactionService? _displaySettingsTransaction;
     private DisplaySettingsCandidate? _displaySettingsCandidate;
+    private DisplaySettingsCandidate? _provisionalDisplaySettingsCandidate;
+    private readonly DisplaySettingsNotificationGate _displaySettingsNotifications = new();
     private DisplayIdentity? _loadedDisplaySettingsIdentity;
     private int _displaySettingsLoadVersion;
     private bool _updatingDisplaySettingsUi, _applyingDisplaySettings;
+    private ILogger<MainWindow> _logger = NullLogger<MainWindow>.Instance;
     private ProfilesViewModel? _profilePresentation;
     private IBackgroundSettings? _backgroundSettings;
     private IDiagnosticLoggingSettings? _diagnosticLogging;
@@ -58,7 +67,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private int? _editingAliasNumberOverride;
     private Func<bool>? _closeRequested;
     private string? _notificationWarning;
-    private bool _ready, _pendingRefresh, _closed, _allowClose, _updatingStartup, _updatingDiagnostics, _updatingAppearance,
+    private bool _ready, _pendingRefresh, _pendingDisplaySettingsInvalidation, _closed, _allowClose, _updatingStartup, _updatingDiagnostics, _updatingAppearance,
         _updatingWallpaperUi, _applyingWallpaper, _applyingProfileRecovery, _applyingDisplayLayout;
     private Storyboard? _refreshAnimation;
     private readonly LatestAppearanceRequest _appearanceRequests = new();
@@ -95,6 +104,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         PrimaryNavigation.DisplayModeChanged += (_, _) => UpdatePaneFooter();
         RootLayout.Loaded += (_, _) => ConfigureNavigationToggle();
         _relativeTimer.Tick += (_, _) => UpdatedText.Text = _dashboardRecency.Text;
+        _displaySettingsConfirmationTimer.Tick += DisplaySettingsConfirmationTick;
         ApplicationVersion.Text = "Version " + ProductVersionPresentation.Resolve(typeof(MainWindow).Assembly);
         Navigate("Dashboard");
     }
@@ -103,6 +113,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     public event EventHandler? ReallyClosed;
     public void RefreshDisplays() => _ = RefreshAsync();
     public void ConfigureCloseRequest(Func<bool> closeRequested) => _closeRequested = closeRequested;
+    public void ConfigureLogging(ILogger<MainWindow> logger) =>
+        _logger = logger ?? NullLogger<MainWindow>.Instance;
     public void ConfigureAppearance(AppearanceSettings settings) { _appearanceSettings = settings; SyncAppearance(settings.Current); }
     public void ConfigureBackground(IBackgroundSettings settings)
     {
@@ -298,16 +310,35 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         if (expanded) RunningStatusText.Opacity = 1;
     }
     public void OpenWallpapers() { Navigate("Wallpapers"); ShowAndActivate(); }
-    private void OnDisplaysChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(() => _ = RefreshAsync());
+    private void OnDisplaysChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(() =>
+    {
+        _displaySettingsConfirmation.ObserveTopologyNotification();
+        if (!_displaySettingsNotifications.ShouldRefreshNow())
+        {
+            _logger.LogInformation(
+                "SCALE notification received during a DisplayCore-owned display-settings transaction; refresh deferred until verification and baseline promotion complete.");
+            return;
+        }
+        _logger.LogInformation(
+            "Display/topology notification received outside an owned settings transaction; normal stale-state invalidation remains active.");
+        _ = RefreshAsync(invalidateDisplaySettings: true);
+    });
     private async void RefreshClicked(object sender, RoutedEventArgs args)
     {
         if (_refreshState.IsRefreshing) return;
         await RefreshAsync(manual: true);
     }
-    private async Task<bool> RefreshAsync(bool manual = false)
+    private async Task<bool> RefreshAsync(bool manual = false,
+        bool invalidateDisplaySettings = false)
     {
+        if (_provisionalDisplaySettingsCandidate is not null) return false;
         if (_closed || _discovery is null) return false;
-        if (!_refreshState.TryBegin()) { _pendingRefresh = true; return false; }
+        if (!_refreshState.TryBegin())
+        {
+            _pendingRefresh = true;
+            _pendingDisplaySettingsInvalidation |= invalidateDisplaySettings;
+            return false;
+        }
         var animationsEnabled = manual && new UISettings().AnimationsEnabled;
         var started = Stopwatch.GetTimestamp();
         if (manual) BeginManualRefresh(animationsEnabled);
@@ -315,14 +346,22 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         {
             do
             {
+                var invalidateSettingsThisPass = invalidateDisplaySettings
+                    || _pendingDisplaySettingsInvalidation;
+                invalidateDisplaySettings = false;
+                _pendingDisplaySettingsInvalidation = false;
                 _pendingRefresh = false;
                 var snapshot = await _discovery.RefreshAsync(_lifetime.Token);
                 if (_closed) return false;
                 _lastSnapshot = snapshot;
                 RenderPageWarnings(snapshot);
                 var discardedPendingLayout = _topology.HasPendingChanges;
+                var settingsTopologyBefore = _topology.DiscoveredDisplays.ToArray();
                 var presentationChanged = _topology.Update(snapshot, _aliases) || !_hasPresentedSnapshot;
-                if (manual || presentationChanged) InvalidateDisplaySettings();
+                var settingsTopologyChanged = !SettingsTopologyEquivalent(
+                    settingsTopologyBefore, _topology.DiscoveredDisplays);
+                if (manual || settingsTopologyChanged)
+                    InvalidateDisplaySettings();
                 if (presentationChanged)
                 {
                     _hasPresentedSnapshot = true;
@@ -333,6 +372,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                             InfoBarSeverity.Informational);
                 }
                 else if (manual) RenderSelectedDisplay();
+                else if (invalidateSettingsThisPass)
+                    await ReconcileDisplaySettingsAsync();
                 // Startup, native notifications and manual refresh all publish recency here,
                 // including equivalent snapshots. Profile loading must not delay this label.
                 RecordDashboardPresentationUpdate(manual);
@@ -354,6 +395,28 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             }
             if (manual && !_closed) EndManualRefresh();
         }
+    }
+
+    private static bool SettingsTopologyEquivalent(
+        IReadOnlyList<DisplayPresentation> left,
+        IReadOnlyList<DisplayPresentation> right)
+    {
+        if (left.Count != right.Count) return false;
+        for (var index = 0; index < left.Count; index++)
+        {
+            var current = left[index];
+            var next = right[index];
+            if (current.Identity != next.Identity
+                || current.IsActive != next.IsActive
+                || current.IsPrimary != next.IsPrimary
+                || current.Resolution != next.Resolution
+                || current.RefreshRate != next.RefreshRate
+                || current.Position != next.Position
+                || current.Orientation != next.Orientation
+                || current.Connection != next.Connection)
+                return false;
+        }
+        return true;
     }
     private void BeginManualRefresh(bool animationsEnabled)
     {
@@ -616,7 +679,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     {
         if (_updatingDisplaySettingsUi || _displaySettingsCandidate is not { } candidate
             || DisplayOrientationSelector.SelectedItem is not OrientationChoice choice) return;
-        if (candidate.SetOrientation(choice.Value)) UpdateDisplaySettingsActions();
+        if (candidate.SetOrientation(choice.Value)) RenderDisplaySettings();
     }
 
     private void DisplayScaleChanged(object sender, SelectionChangedEventArgs args)
@@ -628,8 +691,43 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
 
     private void ResetDisplaySettingsClicked(object sender, RoutedEventArgs args)
     {
+        // Reset is intentionally local and immediate: it returns every pending field to the
+        // latest authoritative baseline loaded from Windows (or promoted after a verified apply).
         _displaySettingsCandidate?.Reset();
         RenderDisplaySettings();
+    }
+
+    private async Task ReconcileDisplaySettingsAsync()
+    {
+        if (_displaySettings is null || _topology.SelectedIdentity is not { } identity
+            || _displaySettingsCandidate is not { } candidate
+            || candidate.DisplayId != identity) return;
+        try
+        {
+            var snapshot = await _displaySettings.GetAsync(identity, _lifetime.Token);
+            if (_closed || _topology.SelectedIdentity != identity
+                || _displaySettingsCandidate != candidate) return;
+            if (candidate.HasAuthoritativeBaseline(snapshot))
+            {
+                _logger.LogDebug(
+                    "Display settings reconciliation found no authoritative change for {DisplayId}; preserving the current candidate without redrawing the panel.",
+                    identity);
+                return;
+            }
+            _displaySettingsCandidate = new(snapshot);
+            _loadedDisplaySettingsIdentity = identity;
+            RenderDisplaySettings();
+            _logger.LogInformation(
+                "Display settings changed outside DisplayCore for {DisplayId}; the stale candidate was replaced from the new authoritative baseline.",
+                identity);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception,
+                "Display settings reconciliation failed for {DisplayId}; preserving the last visible state until the next refresh.",
+                identity);
+        }
     }
 
     private async void ApplyDisplaySettingsClicked(object sender, RoutedEventArgs args)
@@ -637,16 +735,42 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         if (_applyingDisplaySettings || _displaySettingsTransaction is null
             || _displaySettingsCandidate is not { IsDirty: true } candidate) return;
         _applyingDisplaySettings = true;
+        _displaySettingsNotifications.Begin();
+        var provisionalStarted = false;
         UpdateDisplaySettingsActions();
         try
         {
+            var requiresConfirmation = candidate.ModeIsDirty || candidate.ScaleIsDirty;
             var result = await _displaySettingsTransaction.ApplyAsync(candidate, _lifetime.Token);
             if (_closed) return;
+            if (result.Succeeded && requiresConfirmation)
+            {
+                provisionalStarted = true;
+                _provisionalDisplaySettingsCandidate = candidate;
+                try
+                {
+                    if (_displaySettings is null)
+                        throw new InvalidOperationException("Display settings discovery is unavailable.");
+                    var provisional = await _displaySettings.GetAsync(candidate.DisplayId, _lifetime.Token);
+                    candidate.CaptureVerifiedProvisional(provisional);
+                    StartDisplaySettingsConfirmation(candidate);
+                }
+                catch (Exception exception)
+                {
+                    _logger.LogError(exception,
+                        "DISPLAY_CONFIRM manual_revert reason=confirmation_surface_unavailable.");
+                    await RevertProvisionalDisplaySettingsAsync();
+                }
+                return;
+            }
+            var baselinePromoted = !result.Succeeded
+                || await PromoteDisplaySettingsBaselineAsync(candidate, _lifetime.Token);
             ShowMessage(result.Succeeded ? "Display settings applied" : "Display settings weren't applied",
-                result.Succeeded ? "Windows confirmed the selected display mode."
+                result.Succeeded && baselinePromoted ? "Windows confirmed the selected display settings."
+                    : result.Succeeded ? "Windows applied the settings, but DisplayCore needs a Refresh before another change."
                     : DisplayLayoutFailureMessage(result.ApplyResult),
-                result.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
-            await RefreshAsync();
+                result.Succeeded && baselinePromoted ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+            if (!result.Succeeded || !baselinePromoted) await RefreshAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception)
@@ -657,19 +781,204 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         finally
         {
             _applyingDisplaySettings = false;
+            if (!provisionalStarted) await CompleteOwnedDisplaySettingsTransactionAsync();
             if (!_closed) UpdateDisplaySettingsActions();
+        }
+    }
+
+    private void StartDisplaySettingsConfirmation(DisplaySettingsCandidate candidate)
+    {
+        _provisionalDisplaySettingsCandidate = candidate;
+        _displaySettingsConfirmation.Start(15);
+        _displaySettingsConfirmationTimer.Start();
+        _logger.LogInformation(
+            "DISPLAY_CONFIRM started display={DisplayId}; seconds=15; modeDirty={ModeDirty}; scaleDirty={ScaleDirty}.",
+            candidate.DisplayId, candidate.ModeIsDirty, candidate.ScaleIsDirty);
+        CloseDisplaySettingsConfirmationWindows();
+        var window = new DisplaySettingsConfirmationWindow(PrimaryNavigation.ActualTheme,
+            KeepProvisionalDisplaySettings, RevertProvisionalDisplaySettings);
+        _displaySettingsConfirmationWindows.Add(window);
+        window.UpdateCountdown(_displaySettingsConfirmation.RemainingSeconds);
+        window.Activate();
+        window.Place(DisplayArea.Primary.WorkArea);
+        UpdateDisplaySettingsActions();
+    }
+
+    private async void DisplaySettingsConfirmationTick(object? sender, object args)
+    {
+        if (!_displaySettingsConfirmation.Tick())
+        {
+            UpdateDisplaySettingsConfirmationWindows();
+            return;
+        }
+        _logger.LogWarning("DISPLAY_CONFIRM timeout_revert.");
+        await RevertProvisionalDisplaySettingsAsync();
+    }
+
+    private async void KeepProvisionalDisplaySettings()
+    {
+        if (!_displaySettingsConfirmation.Keep()
+            || _provisionalDisplaySettingsCandidate is not { } candidate) return;
+        _logger.LogInformation("DISPLAY_CONFIRM keep display={DisplayId}.", candidate.DisplayId);
+        _displaySettingsConfirmationTimer.Stop();
+        CloseDisplaySettingsConfirmationWindows();
+        _applyingDisplaySettings = true;
+        UpdateDisplaySettingsActions();
+        var promoted = await PromoteDisplaySettingsBaselineAsync(candidate, _lifetime.Token);
+        if (!promoted)
+        {
+            _logger.LogWarning(
+                "DISPLAY_CONFIRM keep verification did not match the provisional candidate; restoring the rollback baseline.");
+            await RevertProvisionalDisplaySettingsAsync();
+            return;
+        }
+        _provisionalDisplaySettingsCandidate = null;
+        _applyingDisplaySettings = false;
+        ShowMessage("Display settings kept", "The verified display setup is now the new baseline.",
+            InfoBarSeverity.Success);
+        await CompleteOwnedDisplaySettingsTransactionAsync();
+        UpdateDisplaySettingsActions();
+    }
+
+    private async void RevertProvisionalDisplaySettings()
+    {
+        if (!_displaySettingsConfirmation.Revert()) return;
+        _logger.LogWarning("DISPLAY_CONFIRM manual_revert.");
+        await RevertProvisionalDisplaySettingsAsync();
+    }
+
+    private async Task RevertProvisionalDisplaySettingsAsync()
+    {
+        if (_provisionalDisplaySettingsCandidate is not { } candidate
+            || _displaySettingsTransaction is null) return;
+        _displaySettingsConfirmationTimer.Stop();
+        CloseDisplaySettingsConfirmationWindows();
+        _applyingDisplaySettings = true;
+        UpdateDisplaySettingsActions();
+        DisplaySettingsApplyResult result;
+        DisplaySettingsSnapshot? observed = null;
+        try
+        {
+            result = await _displaySettingsTransaction.RevertAsync(candidate, _lifetime.Token);
+            if (_displaySettings is not null)
+                observed = await _displaySettings.GetAsync(candidate.DisplayId, _lifetime.Token);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogError(exception,
+                "DISPLAY_CONFIRM rollback_failure display={DisplayId}; restoration threw.",
+                candidate.DisplayId);
+            result = new(new(ProfileApplyStatus.RollbackFailed,
+                ["The safety restoration failed unexpectedly."], NativeMutationAttempted: true,
+                RollbackAttempted: true));
+        }
+        var restored = result.Succeeded && observed is not null
+            && candidate.HasAuthoritativeBaseline(observed);
+        if (restored)
+        {
+            candidate.PromoteVerified(observed!);
+            if (_topology.SelectedIdentity == candidate.DisplayId)
+            {
+                _displaySettingsCandidate = candidate;
+                _loadedDisplaySettingsIdentity = candidate.DisplayId;
+                RenderDisplaySettings();
+            }
+            _logger.LogInformation("DISPLAY_CONFIRM rollback_success display={DisplayId}.",
+                candidate.DisplayId);
+            ShowMessage("Previous display settings restored",
+                "DisplayCore verified the original display setup.", InfoBarSeverity.Success);
+        }
+        else
+        {
+            if (observed is not null && _topology.SelectedIdentity == candidate.DisplayId)
+            {
+                _displaySettingsCandidate = new(observed);
+                _loadedDisplaySettingsIdentity = candidate.DisplayId;
+                RenderDisplaySettings();
+            }
+            _logger.LogError(
+                "DISPLAY_CONFIRM rollback_failure display={DisplayId}; diagnostics={Diagnostics}.",
+                candidate.DisplayId, string.Join(" | ", result.ApplyResult.Diagnostics));
+            ShowMessage("Display settings restoration needs attention",
+                DisplayLayoutFailureMessage(result.ApplyResult)
+                + " Open Display Settings to review the current configuration.",
+                InfoBarSeverity.Error);
+        }
+        _provisionalDisplaySettingsCandidate = null;
+        _applyingDisplaySettings = false;
+        await CompleteOwnedDisplaySettingsTransactionAsync();
+        UpdateDisplaySettingsActions();
+    }
+
+    private void UpdateDisplaySettingsConfirmationWindows()
+    {
+        foreach (var window in _displaySettingsConfirmationWindows)
+            window.UpdateCountdown(_displaySettingsConfirmation.RemainingSeconds);
+    }
+
+    private void CloseDisplaySettingsConfirmationWindows()
+    {
+        foreach (var window in _displaySettingsConfirmationWindows.ToArray())
+            window.CloseSafely();
+        _displaySettingsConfirmationWindows.Clear();
+    }
+
+    private async Task CompleteOwnedDisplaySettingsTransactionAsync()
+    {
+        if (_displaySettingsNotifications.Complete() && !_closed)
+        {
+            _logger.LogInformation(
+                "DisplayCore-owned settings transaction completed; processing the deferred Windows display/topology notification against the authoritative baseline.");
+            await RefreshAsync(invalidateDisplaySettings: true);
+        }
+    }
+
+    private async Task<bool> PromoteDisplaySettingsBaselineAsync(DisplaySettingsCandidate candidate,
+        CancellationToken cancellationToken)
+    {
+        if (_displaySettings is null) return false;
+        try
+        {
+            var requestedScale = candidate.ScaleIsDirty ? candidate.ScalePercent : null;
+            var verified = await _displaySettings.GetAsync(candidate.DisplayId, cancellationToken);
+            var requestedModeMatches = !candidate.ModeIsDirty
+                || verified.Resolution == candidate.Resolution
+                && verified.RefreshRate == candidate.RefreshRate
+                && verified.Orientation == candidate.Orientation;
+            if (_closed || !requestedModeMatches
+                || requestedScale is not null && verified.Scale?.CurrentPercent != requestedScale)
+                return false;
+            candidate.PromoteVerified(verified);
+            if (_topology.SelectedIdentity == candidate.DisplayId)
+            {
+                _displaySettingsCandidate = candidate;
+                _loadedDisplaySettingsIdentity = candidate.DisplayId;
+                RenderDisplaySettings();
+            }
+            _logger.LogInformation(
+                "SCALE state refresh display={DisplayId}; authoritativeBaseline={ScalePercent}; candidateReset=true; dirty={Dirty}.",
+                candidate.DisplayId, candidate.ScalePercent, candidate.IsDirty);
+            return !candidate.IsDirty;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogWarning(exception,
+                "SCALE state refresh display={DisplayId}; candidateReset=false.", candidate.DisplayId);
+            InvalidateDisplaySettings();
+            return false;
         }
     }
 
     private void UpdateDisplaySettingsActions()
     {
         var dirty = _displaySettingsCandidate?.IsDirty == true;
-        ResetDisplaySettingsButton.IsEnabled = dirty && !_applyingDisplaySettings;
-        ApplyDisplaySettingsButton.IsEnabled = dirty && !_applyingDisplaySettings;
-        DisplayResolutionSelector.IsEnabled = !_applyingDisplaySettings;
-        DisplayRefreshSelector.IsEnabled = !_applyingDisplaySettings;
-        DisplayOrientationSelector.IsEnabled = !_applyingDisplaySettings;
-        DisplayScaleSelector.IsEnabled = !_applyingDisplaySettings;
+        var provisional = _provisionalDisplaySettingsCandidate is not null;
+        ResetDisplaySettingsButton.IsEnabled = dirty && !_applyingDisplaySettings && !provisional;
+        ApplyDisplaySettingsButton.IsEnabled = dirty && !_applyingDisplaySettings && !provisional;
+        DisplayResolutionSelector.IsEnabled = !_applyingDisplaySettings && !provisional;
+        DisplayRefreshSelector.IsEnabled = !_applyingDisplaySettings && !provisional;
+        DisplayOrientationSelector.IsEnabled = !_applyingDisplaySettings && !provisional;
+        DisplayScaleSelector.IsEnabled = !_applyingDisplaySettings && !provisional;
     }
 
     private async void RefreshDisplaysClicked(object sender, RoutedEventArgs args) =>
@@ -1495,7 +1804,10 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     }
     private void OnClosed(object sender, WindowEventArgs args)
     {
-        _closed = true; _toastVersion++; _relativeTimer.Stop(); _lifetime.Cancel();
+        _closed = true; _toastVersion++; _relativeTimer.Stop();
+        _displaySettingsConfirmationTimer.Stop();
+        CloseDisplaySettingsConfirmationWindows();
+        _lifetime.Cancel();
         StopThemeToggleAnimation();
         DetachWheelRouting();
         _windowSizeGuard.Dispose();
@@ -1503,7 +1815,20 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         ReallyClosed?.Invoke(this, EventArgs.Empty);
     }
     private void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
-    { if (!_allowClose && _closeRequested?.Invoke() == true) args.Cancel = true; }
+    {
+        if (_provisionalDisplaySettingsCandidate is not null)
+        {
+            args.Cancel = true;
+            if (_displaySettingsConfirmation.IsPending)
+            {
+                _displaySettingsConfirmation.Revert();
+                _logger.LogWarning("DISPLAY_CONFIRM manual_revert triggered by application close.");
+                _ = RevertProvisionalDisplaySettingsAsync();
+            }
+            return;
+        }
+        if (!_allowClose && _closeRequested?.Invoke() == true) args.Cancel = true;
+    }
     public void ShowAndActivate() { if (!_closed) { AppWindow.Show(); Activate(); } }
     public void Hide() { if (!_closed) AppWindow.Hide(); }
     public void CloseForExit() { if (!_closed) { _allowClose = true; Close(); } }

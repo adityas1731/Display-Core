@@ -63,6 +63,81 @@ public sealed class WindowsScaleTests
     }
 
     [TestMethod]
+    public void Candidate_baseline_advances_for_150_to_100_to_150_in_same_session()
+    {
+        var candidate = Candidate(Scale());
+
+        Assert.IsTrue(candidate.SetScale(100));
+        candidate.PromoteVerified(VerifiedSnapshot(candidate, 100));
+        Assert.IsFalse(candidate.IsDirty);
+        Assert.AreEqual((uint)100, candidate.BaselineScalePercent);
+        Assert.IsTrue(candidate.SetScale(150));
+        Assert.IsTrue(candidate.IsDirty);
+        candidate.PromoteVerified(VerifiedSnapshot(candidate, 150));
+
+        Assert.IsFalse(candidate.IsDirty);
+        Assert.AreEqual((uint)150, candidate.BaselineScalePercent);
+    }
+
+    [TestMethod]
+    public void Candidate_baseline_advances_for_125_to_100_to_125_in_same_session()
+    {
+        var candidate = Candidate(Scale(125));
+
+        candidate.SetScale(100);
+        candidate.PromoteVerified(VerifiedSnapshot(candidate, 100));
+        Assert.IsTrue(candidate.SetScale(125));
+        candidate.PromoteVerified(VerifiedSnapshot(candidate, 125));
+
+        Assert.IsFalse(candidate.IsDirty);
+        Assert.AreEqual((uint)125, candidate.ScalePercent);
+    }
+
+    [TestMethod]
+    public void Repeated_scale_promotions_remain_editable_and_display_scoped()
+    {
+        var first = Candidate(Scale(150));
+        var second = Candidate(Scale(125));
+
+        foreach (var value in new uint[] { 100, 150, 100, 175 })
+        {
+            Assert.IsTrue(first.SetScale(value));
+            first.PromoteVerified(VerifiedSnapshot(first, value));
+            Assert.IsFalse(first.IsDirty);
+        }
+        second.SetScale(100);
+        second.PromoteVerified(VerifiedSnapshot(second, 100));
+        second.SetScale(125);
+        second.PromoteVerified(VerifiedSnapshot(second, 125));
+
+        Assert.AreEqual((uint)175, first.BaselineScalePercent);
+        Assert.AreEqual((uint)125, second.BaselineScalePercent);
+        Assert.AreNotEqual(first.DisplayId, second.DisplayId);
+    }
+
+    [TestMethod]
+    public void Owned_notification_is_deferred_but_external_notification_refreshes_immediately()
+    {
+        var gate = new DisplaySettingsNotificationGate();
+        gate.Begin();
+
+        Assert.IsFalse(gate.ShouldRefreshNow());
+        Assert.IsTrue(gate.Complete());
+        Assert.IsTrue(gate.ShouldRefreshNow());
+        Assert.IsFalse(gate.Complete());
+    }
+
+    [TestMethod]
+    public void Promoted_baseline_rejects_wrong_display_identity()
+    {
+        var candidate = Candidate(Scale());
+        var other = Candidate(Scale());
+
+        Assert.ThrowsException<InvalidOperationException>(() =>
+            candidate.PromoteVerified(VerifiedSnapshot(other, 100)));
+    }
+
+    [TestMethod]
     public async Task Service_applies_and_verifies_exact_scale()
     {
         var id = Id();
@@ -108,6 +183,26 @@ public sealed class WindowsScaleTests
         Assert.IsFalse(result.Succeeded);
         Assert.IsTrue(result.NativeMutationAttempted);
         StringAssert.Contains(string.Join(" ", result.Diagnostics), "route changed");
+    }
+
+    [TestMethod]
+    public async Task Route_change_between_first_and_second_scale_apply_is_rejected()
+    {
+        var id = Id();
+        var provider = new SwitchableRouteProvider(id);
+        var backend = new ConnectionBackend();
+        var service = new WindowsScaleService(provider, backend);
+        var firstCapability = await service.GetAsync(id);
+        var first = await service.SetAsync(id, firstCapability.RouteToken!, 125);
+        var refreshed = await service.GetAsync(id);
+        provider.SourceId = 9;
+
+        var second = await service.SetAsync(id, refreshed.RouteToken!, 100);
+
+        Assert.IsTrue(first.Succeeded);
+        Assert.IsFalse(second.Succeeded);
+        Assert.IsFalse(second.NativeMutationAttempted);
+        StringAssert.Contains(string.Join(" ", second.Diagnostics), "route changed");
     }
 
     [TestMethod]
@@ -199,6 +294,28 @@ public sealed class WindowsScaleTests
     }
 
     [TestMethod]
+    public async Task Confirmation_revert_restores_combined_scale_then_Ccd_baseline()
+    {
+        var events = new List<string>();
+        var scale = new FakeScaleService(events,
+            new WindowsScaleSetResult(true, true, true, ["applied"]),
+            new WindowsScaleSetResult(true, true, true, ["restored"]));
+        var candidate = Candidate(Scale());
+        candidate.SetResolution(new(1920, 1080));
+        candidate.SetOrientation(DisplayOrientation.PortraitFlipped);
+        candidate.SetScale(175);
+        var transaction = new DisplaySettingsTransactionService(new Modes(),
+            new RecordingLayout(events), scale);
+
+        Assert.IsTrue((await transaction.ApplyAsync(candidate)).Succeeded);
+        var restored = await transaction.RevertAsync(candidate);
+
+        Assert.IsTrue(restored.Succeeded);
+        CollectionAssert.AreEqual(
+            new[] { "layout", "scale:175", "scale:150", "layout" }, events);
+    }
+
+    [TestMethod]
     public async Task Failed_scale_rollback_is_reported_honestly()
     {
         var events = new List<string>();
@@ -216,8 +333,55 @@ public sealed class WindowsScaleTests
         Assert.IsFalse(result.ApplyResult.RollbackSucceeded);
     }
 
-    private static WindowsScaleCapability Scale() =>
-        new(true, 150, 150, [100, 125, 150, 175, 200], "route-token", "source-route");
+    [TestMethod]
+    public async Task Failed_second_setter_after_successful_first_apply_rolls_back()
+    {
+        var events = new List<string>();
+        var scale = new FakeScaleService(events,
+            new WindowsScaleSetResult(true, true, true, ["first verified"]),
+            new WindowsScaleSetResult(false, true, false, ["second setter failed"]),
+            new WindowsScaleSetResult(true, true, true, ["second restored"]));
+        var candidate = Candidate(Scale());
+        var transaction = new DisplaySettingsTransactionService(new Modes(),
+            new RecordingLayout(events), scale);
+        candidate.SetScale(100);
+        var first = await transaction.ApplyAsync(candidate);
+        candidate.PromoteVerified(VerifiedSnapshot(candidate, 100));
+        candidate.SetScale(150);
+
+        var second = await transaction.ApplyAsync(candidate);
+
+        Assert.IsTrue(first.Succeeded);
+        Assert.AreEqual(ProfileApplyStatus.RolledBack, second.ApplyResult.Status);
+        CollectionAssert.AreEqual(new[] { "scale:100", "scale:150", "scale:100" }, events);
+    }
+
+    [TestMethod]
+    public async Task Second_verification_mismatch_after_successful_first_apply_rolls_back()
+    {
+        var events = new List<string>();
+        var scale = new FakeScaleService(events,
+            new WindowsScaleSetResult(true, true, true, ["first verified"]),
+            new WindowsScaleSetResult(false, true, false, ["verification mismatch"]),
+            new WindowsScaleSetResult(true, true, true, ["restored"]));
+        var candidate = Candidate(Scale());
+        var transaction = new DisplaySettingsTransactionService(new Modes(),
+            new RecordingLayout(events), scale);
+        candidate.SetScale(100);
+        Assert.IsTrue((await transaction.ApplyAsync(candidate)).Succeeded);
+        candidate.PromoteVerified(VerifiedSnapshot(candidate, 100));
+        candidate.SetScale(150);
+
+        var second = await transaction.ApplyAsync(candidate);
+
+        Assert.AreEqual(ProfileApplyStatus.RolledBack, second.ApplyResult.Status);
+        StringAssert.Contains(string.Join(" ", second.ApplyResult.Diagnostics),
+            "verification mismatch");
+    }
+
+    private static WindowsScaleCapability Scale(uint current = 150) =>
+        new(true, current, 150, [100, 125, 150, 175, 200],
+            $"route-token-{current}", "source-route");
 
     private static DisplaySettingsCandidate Candidate(WindowsScaleCapability scale)
     {
@@ -227,7 +391,20 @@ public sealed class WindowsScaleTests
         var target = new DisplayLayoutTarget(id, true, true, new(0, 0), new(0, 0),
             new(2560, 1440), new(60, 1), DisplayOrientation.Landscape);
         return new(new(id, new(2560, 1440), new(60, 1), DisplayOrientation.Landscape,
-            modes, new(ScalePercent: 150), [target], scale));
+            modes, new(ScalePercent: scale.CurrentPercent), [target], scale));
+    }
+
+    private static DisplaySettingsSnapshot VerifiedSnapshot(DisplaySettingsCandidate candidate,
+        uint scale)
+    {
+        var modes = new DisplayModeCatalogResult([
+            new(candidate.Resolution, candidate.RefreshRate),
+            new(new(1920, 1080), new(60, 1))]);
+        var target = new DisplayLayoutTarget(candidate.DisplayId, true, true,
+            new(0, 0), new(0, 0), candidate.Resolution, candidate.RefreshRate,
+            candidate.Orientation);
+        return new(candidate.DisplayId, candidate.Resolution, candidate.RefreshRate,
+            candidate.Orientation, modes, new(ScalePercent: scale), [target], Scale(scale));
     }
 
     private static DisplayIdentity Id() => new(Guid.NewGuid());
@@ -254,14 +431,17 @@ public sealed class WindowsScaleTests
         params WindowsScaleSetResult[] results) : IWindowsScaleService
     {
         private int _index;
+        private uint _current = 150;
         public Task<WindowsScaleCapability> GetAsync(DisplayIdentity displayId,
-            CancellationToken cancellationToken = default) => Task.FromResult(Scale());
+            CancellationToken cancellationToken = default) => Task.FromResult(Scale(_current));
         public Task<WindowsScaleSetResult> SetAsync(DisplayIdentity displayId,
             string expectedRouteToken, uint requestedPercent,
             CancellationToken cancellationToken = default)
         {
             events.Add($"scale:{requestedPercent}");
-            return Task.FromResult(results[Math.Min(_index++, results.Length - 1)]);
+            var result = results[Math.Min(_index++, results.Length - 1)];
+            if (result.Succeeded) _current = requestedPercent;
+            return Task.FromResult(result);
         }
     }
 
@@ -306,6 +486,13 @@ public sealed class WindowsScaleTests
         private int _call;
         public Task<DisplaySnapshot> GetDisplaysAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(Snapshot(id, _call++ < 2 ? 0u : 1u));
+    }
+
+    private sealed class SwitchableRouteProvider(DisplayIdentity id) : IDisplayProvider
+    {
+        public uint SourceId { get; set; }
+        public Task<DisplaySnapshot> GetDisplaysAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(Snapshot(id, SourceId));
     }
 
     private static DisplaySnapshot Snapshot(DisplayIdentity id, uint sourceId)
