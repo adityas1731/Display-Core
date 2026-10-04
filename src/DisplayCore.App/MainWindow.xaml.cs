@@ -46,12 +46,15 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private IDisplayLayoutService? _displayLayout;
     private IDisplaySettingsService? _displaySettings;
     private IDisplaySettingsTransactionService? _displaySettingsTransaction;
+    private IDisplayBrightnessService? _displayBrightness;
     private DisplaySettingsCandidate? _displaySettingsCandidate;
     private DisplaySettingsCandidate? _provisionalDisplaySettingsCandidate;
     private readonly DisplaySettingsNotificationGate _displaySettingsNotifications = new();
     private DisplayIdentity? _loadedDisplaySettingsIdentity;
     private int _displaySettingsLoadVersion;
-    private bool _updatingDisplaySettingsUi, _applyingDisplaySettings;
+    private CancellationTokenSource? _brightnessCommitDelay;
+    private bool _updatingDisplaySettingsUi, _applyingDisplaySettings, _updatingBrightnessUi,
+        _applyingBrightness, _brightnessUserChanged;
     private ILogger<MainWindow> _logger = NullLogger<MainWindow>.Instance;
     private ProfilesViewModel? _profilePresentation;
     private IBackgroundSettings? _backgroundSettings;
@@ -88,6 +91,9 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     public MainWindow()
     {
         InitializeComponent();
+        DisplayBrightnessSlider.ValueChanged += DisplayBrightnessChanged;
+        DisplayBrightnessSlider.PointerCaptureLost += DisplayBrightnessCommitted;
+        DisplayBrightnessSlider.KeyUp += DisplayBrightnessKeyCommitted;
         ConfigureHotkeyDisclosure(NewProfileHotkeyExpander, NewProfileHotkeyContent);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
@@ -141,10 +147,11 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     public void ConfigureDisplayLayout(IDisplayLayoutService displayLayout) =>
         _displayLayout = displayLayout;
     public void ConfigureDisplaySettings(IDisplaySettingsService settings,
-        IDisplaySettingsTransactionService transaction)
+        IDisplaySettingsTransactionService transaction, IDisplayBrightnessService? brightness = null)
     {
         _displaySettings = settings;
         _displaySettingsTransaction = transaction;
+        _displayBrightness = brightness;
         RenderSelectedDisplay();
     }
     public void StartDiscovery(DisplayDiscoveryService discovery, IDisplayProfileService profiles,
@@ -612,6 +619,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                 DisplayScaleDetails.Visibility = Visibility.Visible;
             }
             else DisplayScaleDetails.Visibility = Visibility.Collapsed;
+            RenderBrightness(candidate.Brightness);
             DisplayAdvancedDetails.Children.Clear();
             var info = candidate.Advanced;
             if (info.DesktopResolution is { } desktop)
@@ -648,6 +656,22 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             var colorSpace = color.ColorSpace ?? info.ColorSpace;
             if (!string.IsNullOrWhiteSpace(colorSpace))
                 SettingsProperty(DisplayColorDetails, "Color space", colorSpace!);
+            var profiles = candidate.ColorProfiles;
+            if (!string.IsNullOrWhiteSpace(profiles.DefaultStandardProfile))
+                SettingsProperty(DisplayColorDetails, "SDR profile",
+                    Path.GetFileName(profiles.DefaultStandardProfile));
+            if (!string.IsNullOrWhiteSpace(profiles.DefaultExtendedProfile))
+                SettingsProperty(DisplayColorDetails, "HDR profile",
+                    Path.GetFileName(profiles.DefaultExtendedProfile));
+            if (profiles.IsSupported && profiles.AssociatedProfiles.Count == 0)
+                SettingsProperty(DisplayColorDetails, "Color profile", "None associated");
+            if (profiles.IsSupported)
+                SettingsProperty(DisplayColorDetails, "Profile scope", profiles.Scope switch
+                {
+                    DisplayColorProfileScope.CurrentUser => "Current user",
+                    DisplayColorProfileScope.System => "System",
+                    _ => "Unknown"
+                });
             UpdateDisplaySettingsActions();
         }
         finally { _updatingDisplaySettingsUi = false; }
@@ -707,6 +731,95 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         if (candidate.SetScale(choice.Value)) UpdateDisplaySettingsActions();
     }
 
+    private void DisplayBrightnessChanged(object sender, RangeBaseValueChangedEventArgs args)
+    {
+        if (_updatingBrightnessUi) return;
+        _brightnessUserChanged = true;
+        DisplayBrightnessValue.Text = $"{Math.Round(args.NewValue)}%";
+    }
+
+    private void DisplayBrightnessCommitted(object sender, PointerRoutedEventArgs args) =>
+        _ = CommitBrightnessAsync();
+
+    private void DisplayBrightnessKeyCommitted(object sender, KeyRoutedEventArgs args) =>
+        ScheduleBrightnessCommit();
+
+    private void ScheduleBrightnessCommit()
+    {
+        _brightnessCommitDelay?.Cancel();
+        _brightnessCommitDelay?.Dispose();
+        _brightnessCommitDelay = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var token = _brightnessCommitDelay.Token;
+        _ = DelayedCommitAsync(token);
+    }
+
+    private async Task DelayedCommitAsync(CancellationToken token)
+    {
+        try { await Task.Delay(150, token); await CommitBrightnessAsync(); }
+        catch (OperationCanceledException) { }
+    }
+
+    private void RenderBrightness(BrightnessCapability brightness)
+    {
+        _updatingBrightnessUi = true;
+        try
+        {
+            var available = brightness.State == BrightnessCapabilityState.Supported
+                && brightness.CurrentPercent is not null;
+            DisplayBrightnessEditor.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+            DisplayBrightnessUnavailable.Visibility = available ? Visibility.Collapsed : Visibility.Visible;
+            if (brightness.CurrentPercent is not { } value) return;
+            DisplayBrightnessSlider.Value = value;
+            DisplayBrightnessSlider.IsEnabled = brightness.CanWrite;
+            DisplayBrightnessValue.Text = $"{value}%";
+        }
+        finally { _updatingBrightnessUi = false; }
+    }
+
+    private async Task CommitBrightnessAsync()
+    {
+        if (!_brightnessUserChanged || _updatingBrightnessUi || _applyingBrightness
+            || _displayBrightness is null
+            || _displaySettingsCandidate is not { } candidate || !candidate.Brightness.CanWrite)
+            return;
+        _applyingBrightness = true;
+        _brightnessUserChanged = false;
+        DisplayBrightnessSlider.IsEnabled = false;
+        try
+        {
+            var requested = (uint)Math.Round(DisplayBrightnessSlider.Value);
+            var result = await _displayBrightness.SetAsync(candidate.DisplayId, requested,
+                _lifetime.Token);
+            if (result.Succeeded && result.ObservedPercent is { } observed)
+            {
+                candidate.RefreshBrightness(candidate.Brightness with { CurrentPercent = observed });
+                RenderBrightness(candidate.Brightness);
+            }
+            else
+            {
+                _updatingBrightnessUi = true;
+                DisplayBrightnessSlider.Value = candidate.Brightness.CurrentPercent ?? 0;
+                DisplayBrightnessValue.Text = $"{candidate.Brightness.CurrentPercent ?? 0}%";
+                _updatingBrightnessUi = false;
+                ShowMessage("Brightness unchanged", result.Error ??
+                    "Windows could not verify the requested brightness.", InfoBarSeverity.Warning);
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Brightness update failed for {DisplayId}.",
+                candidate.DisplayId);
+            ShowMessage("Brightness unavailable", "Windows could not update this display.",
+                InfoBarSeverity.Warning);
+        }
+        finally
+        {
+            _applyingBrightness = false;
+            DisplayBrightnessSlider.IsEnabled = candidate.Brightness.CanWrite;
+        }
+    }
+
     private void ResetDisplaySettingsClicked(object sender, RoutedEventArgs args)
     {
         // Reset is intentionally local and immediate: it returns every pending field to the
@@ -725,6 +838,13 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             var snapshot = await _displaySettings.GetAsync(identity, _lifetime.Token);
             if (_closed || _topology.SelectedIdentity != identity
                 || _displaySettingsCandidate != candidate) return;
+            if (candidate.RefreshBrightness(snapshot.Brightness))
+            {
+                RenderBrightness(candidate.Brightness);
+                _logger.LogInformation(
+                    "BRIGHTNESS external_refresh display={DisplayId}; observed={Observed}.",
+                    identity, candidate.Brightness.CurrentPercent);
+            }
             if (candidate.HasAuthoritativeBaseline(snapshot))
             {
                 _logger.LogDebug(

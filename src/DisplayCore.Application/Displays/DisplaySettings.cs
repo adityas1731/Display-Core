@@ -56,6 +56,59 @@ public interface IAdvancedColorService
         CancellationToken cancellationToken = default);
 }
 
+public enum DisplayColorProfileKind { Unknown, Standard, Extended }
+public enum DisplayColorProfileScope { Unknown, System, CurrentUser }
+public sealed record DisplayColorProfile(string Identifier, string DisplayName,
+    DisplayColorProfileKind Kind);
+public sealed record ColorProfileCapability(
+    bool IsSupported,
+    IReadOnlyList<DisplayColorProfile> AssociatedProfiles,
+    string? DefaultStandardProfile,
+    string? DefaultExtendedProfile,
+    DisplayColorProfileScope Scope,
+    bool CanSetDefault,
+    string? RouteToken = null,
+    string? UnavailableReason = null)
+{
+    public static ColorProfileCapability Unsupported(string? reason = null) =>
+        new(false, [], null, null, DisplayColorProfileScope.Unknown, false,
+            UnavailableReason: reason);
+}
+public interface IColorProfileService
+{
+    Task<ColorProfileCapability> GetAsync(DisplayIdentity displayId,
+        CancellationToken cancellationToken = default);
+}
+
+public enum BrightnessCapabilityState { Unsupported, Ambiguous, Supported }
+public enum BrightnessBackend { None, IntegratedWmi, ExternalDdcCi }
+public sealed record BrightnessCapability(
+    BrightnessCapabilityState State,
+    BrightnessBackend Backend,
+    uint? CurrentPercent = null,
+    uint Minimum = 0,
+    uint Maximum = 100,
+    IReadOnlyList<byte>? SupportedLevels = null,
+    bool CanWrite = false,
+    string? RouteToken = null,
+    string? UnavailableReason = null)
+{
+    public IReadOnlyList<byte> Levels => SupportedLevels ?? [];
+    public static BrightnessCapability Unsupported(string? reason = null) =>
+        new(BrightnessCapabilityState.Unsupported, BrightnessBackend.None,
+            UnavailableReason: reason);
+}
+public sealed record BrightnessSetResult(bool Succeeded, bool Verified,
+    bool RestorationAttempted, bool RestorationVerified, uint? ObservedPercent,
+    string? Error = null);
+public interface IDisplayBrightnessService
+{
+    Task<BrightnessCapability> GetAsync(DisplayIdentity displayId,
+        CancellationToken cancellationToken = default);
+    Task<BrightnessSetResult> SetAsync(DisplayIdentity displayId, uint percent,
+        CancellationToken cancellationToken = default);
+}
+
 public sealed record WindowsScaleCapability(
     bool IsSupported,
     uint? CurrentPercent = null,
@@ -93,7 +146,9 @@ public sealed record DisplaySettingsSnapshot(
     DisplayAdvancedInfo Advanced,
     IReadOnlyList<DisplayLayoutTarget> BaselineTopology,
     WindowsScaleCapability? Scale = null,
-    AdvancedColorCapability? AdvancedColor = null);
+    AdvancedColorCapability? AdvancedColor = null,
+    ColorProfileCapability? ColorProfiles = null,
+    BrightnessCapability? Brightness = null);
 
 public interface IDisplayModeCatalog
 {
@@ -131,7 +186,9 @@ public sealed class DisplaySettingsService(
     IDisplayModeCatalog modes,
     IDisplayAdvancedInfoProvider advanced,
     IWindowsScaleService? scale = null,
-    IAdvancedColorService? advancedColor = null) : IDisplaySettingsService
+    IAdvancedColorService? advancedColor = null,
+    IColorProfileService? colorProfiles = null,
+    IDisplayBrightnessService? brightness = null) : IDisplaySettingsService
 {
     public async Task<DisplaySettingsSnapshot> GetAsync(DisplayIdentity displayId,
         CancellationToken cancellationToken = default)
@@ -171,9 +228,16 @@ public sealed class DisplaySettingsService(
         var colorCapability = advancedColor is null
             ? AdvancedColorCapability.Unknown("Advanced Color integration is unavailable.")
             : await advancedColor.GetAsync(displayId, cancellationToken);
+        var profileCapability = colorProfiles is null
+            ? ColorProfileCapability.Unsupported("Color-profile integration is unavailable.")
+            : await colorProfiles.GetAsync(displayId, cancellationToken);
+        var brightnessCapability = brightness is null
+            ? BrightnessCapability.Unsupported("Brightness integration is unavailable.")
+            : await brightness.GetAsync(displayId, cancellationToken);
         var current = selected.Display;
         return new(displayId, current.Resolution, current.RefreshRate, current.Orientation,
-            modeCatalog, information, baseline, scaleCapability, colorCapability);
+            modeCatalog, information, baseline, scaleCapability, colorCapability,
+            profileCapability, brightnessCapability);
     }
 }
 

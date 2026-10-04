@@ -124,6 +124,19 @@
           "Serilog": "4.2.0"
         }
       },
+      "System.CodeDom": {
+        "type": "Transitive",
+        "resolved": "8.0.0",
+        "contentHash": "WTlRjL6KWIMr/pAaq3rYqh0TJlzpouaQ/W1eelssHgtlwHAH25jXTkUphTYx9HaIIf7XA6qs/0+YhtLEQRkJ+Q=="
+      },
+      "System.Management": {
+        "type": "Transitive",
+        "resolved": "8.0.0",
+        "contentHash": "jrK22i5LRzxZCfGb+tGmke2VH7oE0DvcDlJ1HAKYU8cPmD8XnpUT0bYn2Gy98GEhGjtfbR/sxKTVb+dE770pfA==",
+        "dependencies": {
+          "System.CodeDom": "8.0.0"
+        }
+      },
       "System.Reflection.Metadata": {
         "type": "Transitive",
         "resolved": "1.6.0",
@@ -132,7 +145,7 @@
       "displaycore.application": {
         "type": "Project",
         "dependencies": {
-          "DisplayCore.Core": "[1.0.0, )",
+          "DisplayCore.Core": "[1.0.0-dev, )",
           "Microsoft.Extensions.Logging.Abstractions": "[8.0.3, )"
         }
       },
@@ -142,11 +155,12 @@
       "displaycore.platform.windows": {
         "type": "Project",
         "dependencies": {
-          "DisplayCore.Application": "[1.0.0, )",
-          "DisplayCore.Core": "[1.0.0, )",
+          "DisplayCore.Application": "[1.0.0-dev, )",
+          "DisplayCore.Core": "[1.0.0-dev, )",
           "Microsoft.Extensions.Logging.Abstractions": "[8.0.3, )",
           "Serilog.Extensions.Logging": "[8.0.0, )",
-          "Serilog.Sinks.File": "[7.0.0, )"
+          "Serilog.Sinks.File": "[7.0.0, )",
+          "System.Management": "[8.0.0, )"
         }
       }
     }

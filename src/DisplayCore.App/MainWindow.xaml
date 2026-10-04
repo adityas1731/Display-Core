@@ -352,34 +352,38 @@
            </Button>
           </Grid>
          </StackPanel>
+         <StackPanel x:Name="DisplayBrightnessDetails" Spacing="4">
+          <TextBlock Text="Brightness" Style="{StaticResource DisplayCoreMetadataTextStyle}"/>
+          <Grid x:Name="DisplayBrightnessEditor" ColumnSpacing="12" MaxWidth="480"
+                HorizontalAlignment="Stretch" Visibility="Collapsed">
+           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+           <Slider x:Name="DisplayBrightnessSlider" Value="5" Minimum="5" Maximum="100" StepFrequency="1"/>
+           <TextBlock x:Name="DisplayBrightnessValue" Grid.Column="1" VerticalAlignment="Center"
+                      HorizontalAlignment="Right" Style="{StaticResource DisplayCoreBodyTextStyle}"/>
+          </Grid>
+          <TextBlock x:Name="DisplayBrightnessUnavailable" Text="Not supported"
+                     Style="{StaticResource DisplayCoreBodyTextStyle}"/>
+         </StackPanel>
         </StackPanel>
-        <StackPanel Grid.Column="1" Spacing="10" MaxWidth="620" HorizontalAlignment="Left">
+        <StackPanel Grid.Column="1" Spacing="10" MaxWidth="620" HorizontalAlignment="Stretch">
          <TextBlock Text="Advanced" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/>
          <StackPanel x:Name="DisplayAdvancedDetails" Spacing="7"/>
          <TextBlock Text="Color" Margin="0,6,0,0"
                     Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/>
          <StackPanel x:Name="DisplayColorDetails" Spacing="7"/>
-         <Button Click="OpenHdrSettingsClicked" HorizontalAlignment="Left"
-                 Style="{StaticResource DisplayCoreQuietButtonStyle}">
-          <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="Open HDR settings"/><Viewbox Width="12" Height="12"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel>
+         <Button Click="WindowsSettingsClicked" HorizontalAlignment="Left"
+                 Margin="0,10,0,0" MinHeight="34" Padding="12,6"
+                 Style="{StaticResource DisplayCoreSecondaryButtonStyle}"
+                 AutomationProperties.Name="Open Windows Display Settings">
+          <Grid ColumnSpacing="8">
+           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+           <TextBlock Text="Open Windows Display Settings" TextWrapping="Wrap"
+                      VerticalAlignment="Center"/>
+           <Viewbox Grid.Column="1" Width="12" Height="12">
+            <PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/>
+           </Viewbox>
+          </Grid>
          </Button>
-         <Grid ColumnSpacing="4" RowSpacing="2" HorizontalAlignment="Left">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-          <Button Click="OpenAdvancedDisplayClicked" Style="{StaticResource DisplayCoreQuietButtonStyle}">
-           <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="Open Advanced display"/><Viewbox Width="12" Height="12"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel>
-          </Button>
-          <Button Grid.Column="1" Click="OpenNightLightClicked" Style="{StaticResource DisplayCoreQuietButtonStyle}">
-           <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="Open Night light"/><Viewbox Width="12" Height="12"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel>
-          </Button>
-          <Button Grid.Row="1" Click="OpenColorManagementClicked" Style="{StaticResource DisplayCoreQuietButtonStyle}">
-           <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="Open Color management"/><Viewbox Width="12" Height="12"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel>
-          </Button>
-          <Button Grid.Row="1" Grid.Column="1" Click="OpenDisplayCalibrationClicked"
-                  Style="{StaticResource DisplayCoreQuietButtonStyle}">
-           <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="Open Display calibration"/><Viewbox Width="12" Height="12"><PathIcon Width="24" Height="24" Data="M14,3 21,3 21,10 19,10 19,6.41 10.41,15 9,13.59 17.59,5 14,5 Z M5,5 11,5 11,7 7,7 7,17 17,17 17,13 19,13 19,19 5,19 Z"/></Viewbox></StackPanel>
-          </Button>
-         </Grid>
         </StackPanel>
        </Grid>
       </StackPanel>

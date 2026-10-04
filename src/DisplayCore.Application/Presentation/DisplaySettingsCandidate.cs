@@ -33,6 +33,10 @@ public sealed class DisplaySettingsCandidate
     public DisplayAdvancedInfo Advanced => _baseline.Advanced;
     public AdvancedColorCapability AdvancedColor => _baseline.AdvancedColor
         ?? AdvancedColorCapability.Unknown();
+    public ColorProfileCapability ColorProfiles => _baseline.ColorProfiles
+        ?? ColorProfileCapability.Unsupported();
+    public BrightnessCapability Brightness => _baseline.Brightness
+        ?? BrightnessCapability.Unsupported();
     public IReadOnlyList<DisplayResolution> Resolutions => _baseline.ModeCatalog.Modes
         .Select(mode => ResolutionForOrientation(mode.Resolution, Orientation)).Distinct()
         .OrderByDescending(mode => mode.Width * (ulong)mode.Height)
@@ -89,6 +93,14 @@ public sealed class DisplaySettingsCandidate
         ArgumentNullException.ThrowIfNull(snapshot);
         return DisplaySettingsFingerprint.Create(snapshot)
             == DisplaySettingsFingerprint.Create(_baseline);
+    }
+
+    public bool RefreshBrightness(BrightnessCapability? brightness)
+    {
+        brightness ??= BrightnessCapability.Unsupported();
+        if (Brightness == brightness) return false;
+        _baseline = _baseline with { Brightness = brightness };
+        return true;
     }
 
     public bool SetScale(uint percent)
@@ -339,7 +351,13 @@ public sealed record DisplaySettingsFingerprint(
             snapshot.AdvancedColor?.SdrWhiteLevelNits,
             snapshot.AdvancedColor?.BitsPerColorChannel,
             snapshot.AdvancedColor?.ColorEncoding, snapshot.AdvancedColor?.ColorSpace,
-            snapshot.AdvancedColor?.CanSetHdr, snapshot.AdvancedColor?.RouteToken);
+            snapshot.AdvancedColor?.CanSetHdr, snapshot.AdvancedColor?.RouteToken,
+            snapshot.ColorProfiles?.IsSupported, snapshot.ColorProfiles?.Scope,
+            snapshot.ColorProfiles?.DefaultStandardProfile,
+            snapshot.ColorProfiles?.DefaultExtendedProfile,
+            string.Join(",", snapshot.ColorProfiles?.AssociatedProfiles.Select(profile =>
+                $"{profile.Kind}:{profile.Identifier}") ?? []),
+            snapshot.ColorProfiles?.CanSetDefault, snapshot.ColorProfiles?.RouteToken);
         return new(snapshot.DisplayId, snapshot.Resolution, snapshot.RefreshRate,
             snapshot.Orientation, snapshot.Scale?.IsSupported == true,
             snapshot.Scale?.CurrentPercent, snapshot.Scale?.RouteToken,

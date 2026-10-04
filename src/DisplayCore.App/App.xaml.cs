@@ -174,11 +174,15 @@ public partial class App : Microsoft.UI.Xaml.Application
             loggerFactory.CreateLogger<WindowsScaleService>());
         var advancedColor = new WindowsAdvancedColorService(wallpaperProvider,
             loggerFactory.CreateLogger<WindowsAdvancedColorService>());
+        var colorProfiles = new WindowsColorProfileService(wallpaperProvider,
+            loggerFactory.CreateLogger<WindowsColorProfileService>());
+        var brightness = new WindowsDisplayBrightnessService(wallpaperProvider,
+            loggerFactory.CreateLogger<WindowsDisplayBrightnessService>());
         window.ConfigureDisplaySettings(
             new DisplaySettingsService(wallpaperProvider, displayModes, displayAdvanced,
-                displayScale, advancedColor),
+                displayScale, advancedColor, colorProfiles, brightness),
             new DisplaySettingsTransactionService(displayModes, displayLayout, displayScale,
-                loggerFactory.CreateLogger<DisplaySettingsTransactionService>()));
+                loggerFactory.CreateLogger<DisplaySettingsTransactionService>()), brightness);
         window.StartDiscovery(new DisplayDiscoveryService(wallpaperProvider, refreshSource,
             loggerFactory.CreateLogger<DisplayDiscoveryService>()), profiles, commands, notificationWarning);
 
