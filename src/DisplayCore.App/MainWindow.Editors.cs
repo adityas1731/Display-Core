@@ -224,18 +224,23 @@ public sealed partial class MainWindow
     private void RenderProfiles()
     {
         if (!_ready || _profilePresentation is null) return;
+        CancelProfileDrag();
         var profileRows = new List<UIElement>();
         var dashboardRows = new List<UIElement>();
         _profilePreviews.Clear(); _dashboardProfilePreviews.Clear();
         _profileRows.Clear();
         var visibleProfileIds = new HashSet<Guid>();
-        foreach (var item in DashboardPresentation.OrderedProfiles(_profilePresentation.Profiles))
+        var defaultOrder = DashboardPresentation.OrderedProfiles(_profilePresentation.Profiles);
+        var orderedProfiles = _profileOrder?.Order(defaultOrder, item => item.Preview.Profile.Id) ?? defaultOrder;
+        foreach (var item in orderedProfiles)
         {
             var profile = item.Preview.Profile;
             visibleProfileIds.Add(profile.Id);
             if (_profileRowVisuals.TryGetValue(profile.Id, out var retained))
             {
                 retained.Name.Text = retained.QuickName.Text = profile.Name;
+                if (_profileDragHandles.TryGetValue(profile.Id, out var retainedHandle))
+                    AutomationProperties.SetName(retainedHandle, $"Reorder {profile.Name}");
                 var count = item.Preview.EnabledCount + (item.Preview.EnabledCount == 1 ? " display" : " displays");
                 ((TextBlock)retained.Metadata.Children[0]).Text = count;
                 ((TextBlock)retained.QuickSummary.Children[1]).Text = count;
@@ -290,8 +295,9 @@ public sealed partial class MainWindow
             _profileHotkeyHosts[profile.Id] = shortcut;
             PopulateProfileHotkeyHost(shortcut, profile.Id);
             summary.Children.Add(shortcut);
-            var row = new Grid { ColumnSpacing = 18,
+            var row = new Grid { ColumnSpacing = 12,
                 MinHeight = ProfilePreviewPresentation.ProfilesHeight };
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -303,38 +309,52 @@ public sealed partial class MainWindow
             preview.VerticalAlignment = VerticalAlignment.Center;
             _profilePreviews.Add(preview);
             preview.Show(item.Preview, _topology.Displays);
-            row.Children.Add(preview);
-            Grid.SetColumn(summary, 1); row.Children.Add(summary);
-            var actions = new StackPanel
+            Grid.SetColumn(preview, 1); row.Children.Add(preview);
+            Grid.SetColumn(summary, 2); row.Children.Add(summary);
+            var actions = new Grid
+            {
+                RowSpacing = 8,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            actions.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            actions.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+            var editActions = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                VerticalAlignment = VerticalAlignment.Center
+                Spacing = 4,
+                HorizontalAlignment = HorizontalAlignment.Right
             };
+            actions.Children.Add(editActions);
             var apply = ProfileButton("Apply", profile.Id);
             apply.Click += ApplyProfileClicked;
             apply.Visibility = item.MatchesCurrent ? Visibility.Collapsed : Visibility.Visible;
+            apply.HorizontalAlignment = HorizontalAlignment.Right;
+            apply.VerticalAlignment = VerticalAlignment.Bottom;
+            Grid.SetRow(apply, 1);
             actions.Children.Add(apply);
             var rename = IconButton("DisplayCoreEditIconSource", "Edit profile", profile.Id, RenameProfileClicked);
-            actions.Children.Add(rename);
+            editActions.Children.Add(rename);
             var delete = IconButton("DisplayCoreDeleteIconSource", "Delete profile", profile.Id, DeleteProfileClicked);
             delete.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreDangerIconActionButtonStyle"];
-            actions.Children.Add(delete);
+            editActions.Children.Add(delete);
             var actionSurface = new Border
             {
                 Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreProfileActionSurfaceStyle"],
-                VerticalAlignment = VerticalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Stretch,
                 Child = actions
             };
-            Grid.SetColumn(actionSurface, 2);
+            Grid.SetColumn(actionSurface, 3);
             row.Children.Add(actionSurface);
             var profileRow = new Border
             {
                 Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreProfileRowStyle"],
                 Width = ProfilePreviewPresentation.ProfilesRowWidth(ProfileListHost.ActualWidth),
                 HorizontalAlignment = HorizontalAlignment.Left,
+                Tag = profile.Id,
                 Child = row
             };
+            row.Children.Add(CreateProfileDragHandle(profile.Id, profile.Name, profileRow));
             _profileRows.Add(profileRow);
             profileRows.Add(profileRow);
 
@@ -375,6 +395,7 @@ public sealed partial class MainWindow
         foreach (var stale in _profileRowVisuals.Keys.Where(id => !visibleProfileIds.Contains(id)).ToArray())
         {
             _profileRowVisuals.Remove(stale);
+            _profileDragHandles.Remove(stale);
             _profileHotkeyHosts.Remove(stale);
         }
         if (profileRows.Count == 0) profileRows.Add(_profilesEmptyText ??= Text("No saved profiles."));
@@ -422,6 +443,7 @@ public sealed partial class MainWindow
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreProfileApplyButtonStyle"]
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+        ToolTipService.SetToolTip(button, "Apply this saved display arrangement");
         return button;
     }
     private static Border ProfileStateBadge(string label) => new()
@@ -436,7 +458,8 @@ public sealed partial class MainWindow
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreIconActionButtonStyle"],
             Content = AppIcon(iconResourceKey, 16) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
-        ToolTipService.SetToolTip(button, name);
+        ToolTipService.SetToolTip(button, name == "Delete profile"
+            ? "Delete this saved display profile" : "Edit this saved display profile");
         button.Click += handler;
         return button;
     }
@@ -463,7 +486,7 @@ public sealed partial class MainWindow
         };
         var gesture = HotkeyNavigation.Gesture(binding);
         AutomationProperties.SetName(edit, $"Edit {gesture} hotkey for this profile");
-        ToolTipService.SetToolTip(edit, "Edit profile hotkey");
+        ToolTipService.SetToolTip(edit, "Change this profile's shortcut");
         edit.Click += EditProfileHotkeyClicked;
         host.Children.Add(edit);
         if (_hotkeys.Availability(binding.Id) is { Kind: not HotkeyAvailabilityKind.Available } availability)
@@ -479,7 +502,7 @@ public sealed partial class MainWindow
             };
             var message = HotkeyNavigation.AvailabilityMessage(binding, availability, ProfileNameForHotkey);
             AutomationProperties.SetName(resolve, $"Resolve hotkey conflict. {message}");
-            ToolTipService.SetToolTip(resolve, message);
+            ToolTipService.SetToolTip(resolve, "Review this shortcut conflict");
             resolve.Click += ResolveProfileHotkeyClicked;
             host.Children.Add(resolve);
         }
@@ -605,6 +628,7 @@ public sealed partial class MainWindow
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreDangerButtonStyle"]
         };
         AutomationProperties.SetName(trigger, "Record shortcut");
+        ToolTipService.SetToolTip(trigger, "Record a shortcut for this profile");
         return trigger;
     }
 
@@ -614,6 +638,7 @@ public sealed partial class MainWindow
         _hotkeyRecordVersions[button] = version;
         var nextLabel = recording ? "Cancel" : "Record";
         var nextName = recording ? "Cancel shortcut recording" : "Record shortcut";
+        ToolTipService.SetToolTip(button, recording ? "Cancel shortcut recording" : "Record a shortcut for this profile");
         if (!animate || !new UISettings().AnimationsEnabled)
         {
             button.Content = nextLabel;
@@ -766,6 +791,9 @@ public sealed partial class MainWindow
             Visibility = Visibility.Collapsed,
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSecondaryButtonStyle"]
         };
+        ToolTipService.SetToolTip(remove, "Remove this profile's shortcut");
+        ToolTipService.SetToolTip(replace, "Assign this shortcut to this profile instead");
+        ToolTipService.SetToolTip(retry, "Check shortcut availability again");
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6,
             HorizontalAlignment = HorizontalAlignment.Left,
             Children = { remove } };
@@ -822,7 +850,7 @@ public sealed partial class MainWindow
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreIconActionButtonStyle"]
         };
         AutomationProperties.SetName(closeEditor, "Close profile editor");
-        ToolTipService.SetToolTip(closeEditor, "Close");
+        ToolTipService.SetToolTip(closeEditor, "Close the profile editor without saving");
         var header = new Grid { ColumnSpacing = 16 };
         header.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -839,6 +867,8 @@ public sealed partial class MainWindow
             Content = "Save changes",
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["AccentButtonStyle"]
         };
+        ToolTipService.SetToolTip(cancel, "Close the profile editor without saving");
+        ToolTipService.SetToolTip(save, "Save this profile's name and shortcut");
         var footerActions = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -1276,8 +1306,7 @@ public sealed partial class MainWindow
         var version = _drawerVersions.GetValueOrDefault(drawer) + 1; _drawerVersions[drawer] = version;
         var availableWidth = body.ActualWidth > 0 ? body.ActualWidth : ShellContent.ActualWidth;
         var narrow = DrawerPresentation.UsesOverlay(availableWidth);
-        drawer.Margin = new Thickness(14, ContextPanelPresentation.TopInset, 0,
-            ContextPanelPresentation.BottomInset(body.ActualHeight));
+        drawer.Margin = new Thickness(ProfilesListLayout.EditorGap, 0, 0, 0);
         drawer.Visibility = Visibility.Visible;
         Grid.SetColumn(drawer, narrow ? 0 : 1);
         Grid.SetColumnSpan(drawer, narrow ? 2 : 1);
@@ -1287,9 +1316,17 @@ public sealed partial class MainWindow
         var transform = drawer.RenderTransform as TranslateTransform ?? new TranslateTransform();
         drawer.RenderTransform = transform;
         var from = drawerColumn.Width.IsStar ? drawerColumn.Width.Value : 0;
-        var to = open && !narrow ? .4 : 0;
+        var to = open && !narrow ? ProfilesListLayout.EditorShare : 0;
+        var besideEditor = open && !narrow;
+        var targetList = ProfilesListLayout.Measure(availableWidth, to, alignLeft: besideEditor);
+        var fromWidth = list.ActualWidth > 0 ? list.ActualWidth : targetList.Width;
+        var fromLeft = list.HorizontalAlignment == HorizontalAlignment.Center
+            ? ProfilesListLayout.Measure(availableWidth, from, false).Left : list.Margin.Left;
+        // Animate width and centering together; changing alignment alone would jump.
+        list.MaxWidth = double.PositiveInfinity;
+        list.HorizontalAlignment = HorizontalAlignment.Left;
         var useMotion = animate && new UISettings().AnimationsEnabled;
-        var duration = open ? MotionPresentation.EnterDuration : MotionPresentation.ExitDuration;
+        var duration = MotionPresentation.PageDuration;
         var start = System.Diagnostics.Stopwatch.StartNew();
         do
         {
@@ -1299,6 +1336,8 @@ public sealed partial class MainWindow
             var fraction = from + (to - from) * eased;
             drawerColumn.Width = fraction <= 0 ? new GridLength(0) : new GridLength(fraction, GridUnitType.Star);
             listColumn.Width = new GridLength(1 - fraction, GridUnitType.Star);
+            list.Width = fromWidth + (targetList.Width - fromWidth) * eased;
+            list.Margin = new Thickness(fromLeft + (targetList.Left - fromLeft) * eased, 0, 0, 0);
             transform.X = open ? (1 - eased) * 24 : eased * 24;
             drawer.Opacity = open ? eased : 1 - eased;
             if (progress >= 1) break;
@@ -1306,8 +1345,19 @@ public sealed partial class MainWindow
         } while (true);
         drawer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         drawer.Opacity = 1; transform.X = 0;
+        list.Width = targetList.Width;
+        list.Margin = new Thickness(0);
+        list.MaxWidth = ProfilesListLayout.MaximumWidth;
+        list.HorizontalAlignment = besideEditor ? HorizontalAlignment.Left : HorizontalAlignment.Center;
         if (!open) drawer.Width = double.NaN;
     }
+    private void ProfilesPageSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        // A compact list must not shrink the workspace used to decide whether
+        // the editor fits beside it or needs to overlay it on a narrow window.
+        ProfileBody.Width = Math.Min(1320, Math.Max(0, args.NewSize.Width));
+    }
+
     private void DrawerSizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (!_ready) return;

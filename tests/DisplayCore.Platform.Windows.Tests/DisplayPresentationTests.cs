@@ -11,6 +11,29 @@ namespace DisplayCore.Platform.Windows.Tests;
 public sealed class DisplayPresentationTests
 {
     [TestMethod]
+    public void Fresh_refresh_rate_updates_tile_and_selected_details_without_changing_selection()
+    {
+        var laptop = Id();
+        var entry = Entry(laptop, "Laptop", 0, 0, 2560, 1600, primary: true);
+        var model = new DisplayTopologyViewModel();
+        model.Update(Snapshot(entry));
+        var revision = model.Revision;
+        var changed = entry with { Display = entry.Display with { RefreshRate = new(240000, 1001) } };
+
+        Assert.IsTrue(model.Update(Snapshot(changed)));
+        Assert.AreEqual(revision + 1, model.Revision);
+        Assert.AreEqual(laptop, model.SelectedIdentity);
+        Assert.AreEqual(new RefreshRate(240000, 1001), model.Normalize().Single().Display.RefreshRate);
+        Assert.AreEqual("239.76 Hz", model.SelectedDetails!.RefreshRate);
+        Assert.IsFalse(model.Update(Snapshot(changed)));
+        Assert.AreEqual(revision + 1, model.Revision);
+
+        Assert.IsTrue(model.Update(Snapshot(entry))); // verified restoration
+        Assert.AreEqual(new RefreshRate(60, 1), model.Displays.Single().RefreshRate);
+        Assert.AreEqual("60 Hz", model.SelectedDetails!.RefreshRate);
+    }
+
+    [TestMethod]
     public void Product_version_prefers_semantic_informational_metadata_over_clr_version()
     {
         Assert.AreEqual("1.0.0-rc1.5.2",

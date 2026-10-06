@@ -181,6 +181,18 @@
     <FontFamily x:Key="DisplayCoreFontFamily">ms-appx:///Assets/Fonts/Geist-Variable.ttf#Geist</FontFamily>
     <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/Geist-Variable.ttf#Geist</FontFamily>
     <x:Double x:Key="ScrollBarSize">16</x:Double>
+    <!-- Action tooltips use one short description, without a separate title or badge. -->
+    <Style TargetType="ToolTip" BasedOn="{StaticResource DefaultToolTipStyle}">
+        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Padding" Value="10,7" />
+        <Setter Property="MaxWidth" Value="320" />
+    </Style>
     <x:Double x:Key="ScrollBarVerticalThumbMinWidth">10</x:Double>
     <x:Double x:Key="ScrollBarVerticalThumbMinHeight">42</x:Double>
     <CornerRadius x:Key="ScrollBarCornerRadius">8</CornerRadius>
@@ -777,10 +789,10 @@
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreDangerBrush}" />
     </Style>
     <Style x:Key="DisplayCoreThemeToggleStyle" TargetType="ToggleButton">
-        <Setter Property="Width" Value="48" />
-        <Setter Property="Height" Value="28" />
-        <Setter Property="MinWidth" Value="48" />
-        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Width" Value="64" />
+        <Setter Property="Height" Value="32" />
+        <Setter Property="MinWidth" Value="64" />
+        <Setter Property="MinHeight" Value="32" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />

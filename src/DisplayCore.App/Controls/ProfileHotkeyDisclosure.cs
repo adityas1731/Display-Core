@@ -64,6 +64,7 @@ public sealed class ProfileHotkeyDisclosure : Grid
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreDisclosureHeaderButtonStyle"]
         };
         AutomationProperties.SetName(headerButton, "Toggle profile hotkey options");
+        ToolTipService.SetToolTip(headerButton, "Show or hide shortcut options");
         headerButton.Click += (_, _) => IsExpanded = !IsExpanded;
         Children.Add(headerButton);
 

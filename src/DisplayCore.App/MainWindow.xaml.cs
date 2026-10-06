@@ -43,6 +43,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private IDisplayProfileService? _profiles;
     private ProfileCommandService? _commands;
     private IDisplayRecoveryService? _displayRecovery;
+    private IReadOnlyList<ConnectedInactiveDisplay> _connectedInactiveDisplays = [];
     private IDisplayLayoutService? _displayLayout;
     private IDisplaySettingsService? _displaySettings;
     private IDisplaySettingsTransactionService? _displaySettingsTransaction;
@@ -51,7 +52,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private DisplaySettingsCandidate? _provisionalDisplaySettingsCandidate;
     private readonly DisplaySettingsNotificationGate _displaySettingsNotifications = new();
     private DisplayIdentity? _loadedDisplaySettingsIdentity;
-    private int _displaySettingsLoadVersion;
+    private readonly DisplaySettingsLoadState _displaySettingsLoad = new();
     private CancellationTokenSource? _brightnessCommitDelay;
     private bool _updatingDisplaySettingsUi, _applyingDisplaySettings, _updatingBrightnessUi,
         _applyingBrightness, _brightnessUserChanged;
@@ -78,9 +79,6 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private int _themeToggleVersion;
     private readonly Stopwatch _themeToggleClock = new();
     private ThemeToggleAnimation? _themeToggleAnimation;
-    private DisplayIdentity? _renderedWallpaperIdentity;
-    private string? _renderedWallpaperPath;
-    private bool _renderedWallpaperAvailable;
     private bool _hasPresentedSnapshot;
     private int _toastVersion;
     private int _pageTransitionVersion;
@@ -91,6 +89,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     public MainWindow()
     {
         InitializeComponent();
+        InitializeProfileReordering();
         DisplayBrightnessSlider.ValueChanged += DisplayBrightnessChanged;
         DisplayBrightnessSlider.PointerCaptureLost += DisplayBrightnessCommitted;
         DisplayBrightnessSlider.KeyUp += DisplayBrightnessKeyCommitted;
@@ -106,6 +105,13 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         AppWindow.Resize(new Windows.Graphics.SizeInt32(initialSize.Width, initialSize.Height));
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
+        Activated += (_, args) =>
+        {
+            // Catch settings changed while Windows Settings (or another app) had focus,
+            // including drivers that don't reliably send WM_DISPLAYCHANGE.
+            if (args.WindowActivationState != WindowActivationState.Deactivated && _hasPresentedSnapshot)
+                _ = RefreshAsync(invalidateDisplaySettings: true);
+        };
         PrimaryNavigation.ActualThemeChanged += OnActualThemeChanged;
         PrimaryNavigation.DisplayModeChanged += (_, _) => UpdatePaneFooter();
         RootLayout.Loaded += (_, _) => ConfigureNavigationToggle();
@@ -176,6 +182,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     }
     private void ShowPage(string page)
     {
+        if (page != "Profiles") CancelProfileDrag();
         if (page != "Dashboard" && _dashboardProfilesOpen) _ = SetDashboardProfilesAsync(false);
         if (page != "Wallpapers" && _wallpaperPanelOpen)
         {
@@ -191,6 +198,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         _currentPage = page;
         if (changedPage) _pageTransitionTask = AnimatePageEnterAsync(target, ++_pageTransitionVersion);
         if (!changedPage) return;
+        if (page == "Displays") _ = RefreshAsync(invalidateDisplaySettings: true);
         if (page == "Profiles")
         {
             _ = ReloadProfilesAsync();
@@ -367,8 +375,6 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                 var presentationChanged = _topology.Update(snapshot, _aliases) || !_hasPresentedSnapshot;
                 var settingsTopologyChanged = !SettingsTopologyEquivalent(
                     settingsTopologyBefore, _topology.DiscoveredDisplays);
-                if (manual || settingsTopologyChanged)
-                    InvalidateDisplaySettings();
                 if (presentationChanged)
                 {
                     _hasPresentedSnapshot = true;
@@ -379,11 +385,12 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                             InfoBarSeverity.Informational);
                 }
                 else if (manual) RenderSelectedDisplay();
-                else if (invalidateSettingsThisPass)
+                if (manual || settingsTopologyChanged || invalidateSettingsThisPass)
                     await ReconcileDisplaySettingsAsync();
                 // Startup, native notifications and manual refresh all publish recency here,
                 // including equivalent snapshots. Profile loading must not delay this label.
                 RecordDashboardPresentationUpdate(manual);
+                await RefreshInactiveDisplaysAsync();
                 if (presentationChanged) await ReloadProfilesAsync();
             } while (_pendingRefresh && !_closed);
             return true;
@@ -465,7 +472,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         StatusText.Text = DashboardPresentation.ActiveCount(_topology.Displays.Count);
         TopologySurface.Show(_topology); DisplaysTopology.Show(_topology);
         UpdateDisplayLayoutActions();
-        RenderSelectedDisplay(); RenderKnownDisplays(); RenderWallpapers();
+        RenderSelectedDisplay(); RenderInactiveDisplays(); RenderWallpapers();
     }
     private void RecordDashboardPresentationUpdate(bool manual = false)
     {
@@ -475,6 +482,16 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         _relativeTimer.Start();
     }
     private Brush ResourceBrush(string key) => Controls.ThemePalette.Brush(PrimaryNavigation, key);
+    private static Style ButtonStyleWithHelp(string key, string description)
+    {
+        var style = new Style
+        {
+            TargetType = typeof(Button),
+            BasedOn = (Style)Microsoft.UI.Xaml.Application.Current.Resources[key]
+        };
+        style.Setters.Add(new Setter(ToolTipService.ToolTipProperty, description));
+        return style;
+    }
     private static FrameworkElement AppIcon(string resourceKey, double size)
     {
         var data = resourceKey switch
@@ -488,6 +505,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             "DisplayCoreErrorIconSource" => "M8,1 A7,7 0 1 0 8,15 A7,7 0 1 0 8,1 Z M7.25,4 8.75,4 8.75,9.5 7.25,9.5 Z M7.25,11 8.75,11 8.75,12.5 7.25,12.5 Z",
             "DisplayCorePauseIconSource" => "M3,2 6.25,2 6.25,14 3,14 Z M9.75,2 13,2 13,14 9.75,14 Z",
             "DisplayCoreResumeIconSource" => "M4,2 14,8 4,14 Z",
+            "DisplayCoreReorderIconSource" => "M2,3 H14 V4.5 H2 Z M2,7 H14 V8.5 H2 Z M2,11 H14 V12.5 H2 Z",
             _ => throw new ArgumentOutOfRangeException(nameof(resourceKey), resourceKey, "Unknown app icon.")
         };
         var sourceSize = resourceKey == "DisplayCoreEditIconSource" ? 24 : 16;
@@ -512,22 +530,21 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     {
         var details = _topology.SelectedDetails;
         var display = _topology.SelectedDisplay;
-        SelectedDisplayName.Text = DetailDisplayName.Text = display is null ? "Select a display" : display.Name + (display.IsPrimary ? " · Primary" : "");
-        DashboardPropertiesLeft.Children.Clear(); DashboardPropertiesRight.Children.Clear(); DisplayDetails.Children.Clear();
+        SelectedDisplayName.Text = display is null ? "Select a display" : display.Name + (display.IsPrimary ? " · Primary" : "");
+        DashboardPropertiesLeft.Children.Clear(); DashboardPropertiesRight.Children.Clear();
         MakePrimaryDisplayButton.Visibility = display is { IsPrimary: false }
             ? Visibility.Visible : Visibility.Collapsed;
-        if (display is null || details is null) return;
+        if (display is null || details is null)
+        {
+            InvalidateDisplaySettings();
+            return;
+        }
         Property(DashboardPropertiesLeft, "Resolution", details.Resolution);
         Property(DashboardPropertiesLeft, "Refresh rate", details.RefreshRate);
         Property(DashboardPropertiesLeft, "Orientation", details.Orientation);
         Property(DashboardPropertiesRight, "Connection", details.Connection);
         Property(DashboardPropertiesRight, "Status", "● Active");
         Property(DashboardPropertiesRight, "Wallpaper", display.CurrentWallpaperPath is { } path ? Path.GetFileName(path) : "Unavailable");
-        Property(DisplayDetails, "Detected device", display.DetectedName);
-        Property(DisplayDetails, "Resolution", details.Resolution); Property(DisplayDetails, "Refresh rate", details.RefreshRate);
-        Property(DisplayDetails, "Orientation", details.Orientation); Property(DisplayDetails, "Connection", details.Connection);
-        Property(DisplayDetails, "Status", display.IsPrimary ? "Active · Primary" : "Active");
-        Property(DisplayDetails, "DisplayCore ID", details.PersistentIdentity);
         var primaryPending = display.Identity is { } displayId
             && _topology.PendingPrimaryIdentity == displayId;
         MakePrimaryDisplayButton.IsEnabled = !_applyingDisplayLayout && !primaryPending;
@@ -537,7 +554,6 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             _editingAlias = null;
             _editingAliasNumberOverride = null;
         }
-        _ = RenderDisplayWallpaperAsync(display);
         EnsureDisplaySettingsLoaded(display);
     }
 
@@ -545,18 +561,22 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     {
         _displaySettingsCandidate = null;
         _loadedDisplaySettingsIdentity = null;
-        _displaySettingsLoadVersion++;
+        _displaySettingsLoad.Invalidate();
         DisplaySettingsPanel.Visibility = Visibility.Collapsed;
+        DisplaySettingsLoadStatus.Visibility = Visibility.Collapsed;
     }
 
     private void EnsureDisplaySettingsLoaded(DisplayPresentation display)
     {
         if (_displaySettings is null || display.Identity is not { } identity) return;
         if (_loadedDisplaySettingsIdentity == identity && _displaySettingsCandidate is not null) return;
+        if (_displaySettingsLoad.TryBegin(identity) is not { } version) return;
         _displaySettingsCandidate = null;
         _loadedDisplaySettingsIdentity = identity;
         DisplaySettingsPanel.Visibility = Visibility.Collapsed;
-        _ = LoadDisplaySettingsAsync(identity, ++_displaySettingsLoadVersion);
+        DisplaySettingsLoadStatus.Text = "Loading display settings…";
+        DisplaySettingsLoadStatus.Visibility = Visibility.Visible;
+        _ = LoadDisplaySettingsAsync(identity, version);
     }
 
     private async Task LoadDisplaySettingsAsync(DisplayIdentity identity, int version)
@@ -564,17 +584,25 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         try
         {
             var snapshot = await _displaySettings!.GetAsync(identity, _lifetime.Token);
-            if (_closed || version != _displaySettingsLoadVersion
+            if (_closed || !_displaySettingsLoad.IsCurrent(identity, version)
                 || _topology.SelectedIdentity != identity) return;
             _displaySettingsCandidate = new(snapshot);
             RenderDisplaySettings();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception)
+        catch (Exception exception)
         {
-            if (!_closed && version == _displaySettingsLoadVersion)
+            if (!_closed && _displaySettingsLoad.IsCurrent(identity, version))
+            {
+                _logger.LogWarning(exception, "Display settings could not be loaded or rendered for {DisplayId}.", identity);
+                _displaySettingsCandidate = null;
+                _loadedDisplaySettingsIdentity = null;
                 DisplaySettingsPanel.Visibility = Visibility.Collapsed;
+                DisplaySettingsLoadStatus.Text = "Couldn't load display settings. Refresh to try again.";
+                DisplaySettingsLoadStatus.Visibility = Visibility.Visible;
+            }
         }
+        finally { _displaySettingsLoad.Complete(version); }
     }
 
     private void RenderDisplaySettings()
@@ -582,11 +610,15 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         var candidate = _displaySettingsCandidate;
         DisplaySettingsPanel.Visibility = candidate is null ? Visibility.Collapsed : Visibility.Visible;
         if (candidate is null) return;
+        DisplaySettingsLoadStatus.Visibility = Visibility.Collapsed;
         _updatingDisplaySettingsUi = true;
         try
         {
             DisplayResolutionSelector.Items.Clear();
-            foreach (var resolution in candidate.Resolutions)
+            // A current Windows mode may be absent from a later catalog read during a
+            // transition. Display the observed value without treating it as applyable:
+            // the transaction still validates against a fresh native mode catalog.
+            foreach (var resolution in candidate.Resolutions.Append(candidate.Resolution).Distinct())
                 DisplayResolutionSelector.Items.Add(new ResolutionChoice(resolution));
             DisplayResolutionSelector.SelectedItem = DisplayResolutionSelector.Items
                 .OfType<ResolutionChoice>().Single(item => item.Value == candidate.Resolution);
@@ -602,7 +634,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             if (candidate.HasEditableScale && candidate.ScalePercent is { } editableScale)
             {
                 DisplayScaleSelector.Items.Clear();
-                foreach (var option in candidate.SupportedScalePercents)
+                foreach (var option in candidate.SupportedScalePercents.Append(editableScale).Distinct())
                     DisplayScaleSelector.Items.Add(new ScaleChoice(option,
                         option == candidate.RecommendedScalePercent));
                 DisplayScaleSelector.SelectedItem = DisplayScaleSelector.Items
@@ -621,6 +653,9 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             else DisplayScaleDetails.Visibility = Visibility.Collapsed;
             RenderBrightness(candidate.Brightness);
             DisplayAdvancedDetails.Children.Clear();
+            SettingsProperty(DisplayAdvancedDetails, "DisplayCore ID", candidate.DisplayId.Value.ToString());
+            if (_topology.SelectedDisplay is { } selected)
+                SettingsProperty(DisplayAdvancedDetails, "Detected device", selected.DetectedName);
             var info = candidate.Advanced;
             if (info.DesktopResolution is { } desktop)
                 SettingsProperty(DisplayAdvancedDetails, "Desktop resolution", Format(desktop));
@@ -636,7 +671,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             var color = candidate.AdvancedColor;
             var hdr = !color.IsKnown ? "Unknown" : color.HdrSupported switch
             {
-                true when color.HdrEnabled == true => "On",
+                true when color.HdrEnabled == true => "Supported · On",
                 true => "Supported · Off",
                 false => "Unsupported",
                 _ => "Unknown"
@@ -644,7 +679,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             SettingsProperty(DisplayColorDetails, "HDR", hdr);
             if (color.WideColorSupported)
                 SettingsProperty(DisplayColorDetails, "Wide color",
-                    color.WideColorEnabled == true ? "On" : "Supported · Off");
+                    color.WideColorEnabled == true ? "Supported · On" : "Supported · Off");
             if (color.SdrWhiteLevelNits is { } white)
                 SettingsProperty(DisplayColorDetails, "SDR white level", $"{white} nits");
             var colorBits = color.BitsPerColorChannel ?? info.BitsPerColorChannel;
@@ -658,20 +693,13 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
                 SettingsProperty(DisplayColorDetails, "Color space", colorSpace!);
             var profiles = candidate.ColorProfiles;
             if (!string.IsNullOrWhiteSpace(profiles.DefaultStandardProfile))
-                SettingsProperty(DisplayColorDetails, "SDR profile",
+                SettingsProperty(DisplayColorDetails, "Color profile",
                     Path.GetFileName(profiles.DefaultStandardProfile));
             if (!string.IsNullOrWhiteSpace(profiles.DefaultExtendedProfile))
                 SettingsProperty(DisplayColorDetails, "HDR profile",
                     Path.GetFileName(profiles.DefaultExtendedProfile));
             if (profiles.IsSupported && profiles.AssociatedProfiles.Count == 0)
                 SettingsProperty(DisplayColorDetails, "Color profile", "None associated");
-            if (profiles.IsSupported)
-                SettingsProperty(DisplayColorDetails, "Profile scope", profiles.Scope switch
-                {
-                    DisplayColorProfileScope.CurrentUser => "Current user",
-                    DisplayColorProfileScope.System => "System",
-                    _ => "Unknown"
-                });
             UpdateDisplaySettingsActions();
         }
         finally { _updatingDisplaySettingsUi = false; }
@@ -680,7 +708,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private void RenderRefreshChoices(DisplaySettingsCandidate candidate)
     {
         DisplayRefreshSelector.Items.Clear();
-        foreach (var refresh in candidate.RefreshRates)
+        foreach (var refresh in candidate.RefreshRates.Append(candidate.RefreshRate).Distinct())
             DisplayRefreshSelector.Items.Add(new RefreshChoice(refresh));
         DisplayRefreshSelector.SelectedItem = DisplayRefreshSelector.Items.OfType<RefreshChoice>()
             .Single(item => item.Value == candidate.RefreshRate);
@@ -692,10 +720,20 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private static void SettingsProperty(StackPanel parent, string label, string value)
     {
         var row = new Grid { ColumnSpacing = 14 };
-        row.ColumnDefinitions.Add(new() { Width = new GridLength(180) });
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(160) });
         row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        row.Children.Add(Text(label, "DisplayCoreMetadataTextStyle"));
-        var detail = Text(value); Grid.SetColumn(detail, 1); row.Children.Add(detail);
+        row.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        var caption = Text(label, "DisplayCoreMetadataTextStyle");
+        caption.FontSize = 15;
+        caption.LineHeight = 22;
+        caption.VerticalAlignment = VerticalAlignment.Top;
+        row.Children.Add(caption);
+        var detail = Text(value);
+        detail.TextWrapping = TextWrapping.Wrap;
+        detail.VerticalAlignment = VerticalAlignment.Top;
+        Grid.SetColumn(detail, 1); row.Children.Add(detail);
+        row.SizeChanged += InspectorPropertySizeChanged;
         parent.Children.Add(row);
     }
 
@@ -1063,10 +1101,12 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
 
     private async Task CompleteOwnedDisplaySettingsTransactionAsync()
     {
-        if (_displaySettingsNotifications.Complete() && !_closed)
+        var hadDeferredNotification = _displaySettingsNotifications.Complete();
+        if (!_closed)
         {
             _logger.LogInformation(
-                "DisplayCore-owned settings transaction completed; processing the deferred Windows display/topology notification against the authoritative baseline.");
+                "DisplayCore-owned settings transaction completed; refreshing monitor captions from Windows. Deferred notification={DeferredNotification}.",
+                hadDeferredNotification);
             await RefreshAsync(invalidateDisplaySettings: true);
         }
     }
@@ -1154,43 +1194,49 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         public override string ToString() => IsRecommended
             ? $"{Value}% (Recommended)" : $"{Value}%";
     }
-    private async Task RenderDisplayWallpaperAsync(DisplayPresentation display)
+    private async Task RefreshInactiveDisplaysAsync()
     {
-        var path = display.CurrentWallpaperPath;
-        var images = _wallpaperImages;
-        var available = display.CurrentWallpaperAvailable && images?.FileExists(path!) == true;
-        if (_renderedWallpaperIdentity == display.Identity
-            && string.Equals(_renderedWallpaperPath, path, StringComparison.OrdinalIgnoreCase)
-            && _renderedWallpaperAvailable == available) return;
-        var sameDisplay = _renderedWallpaperIdentity == display.Identity;
-        _renderedWallpaperIdentity = display.Identity;
-        _renderedWallpaperPath = path;
-        _renderedWallpaperAvailable = available;
-        DisplayWallpaperName.Text = path is null ? "Unavailable" : Path.GetFileName(path);
-        DisplayWallpaperSize.Text = "";
-        if (!available || path is null)
-        {
-            // A temporarily absent native observation must not blank the last preview for
-            // this display. Confirmed missing files and different selections still clear it.
-            if (!sameDisplay || path is not null) DisplayWallpaperImage.Source = null;
-            return;
-        }
+        if (_displayRecovery is null) return;
         try
         {
-            var metadata = await images!.InspectAsync(path, _lifetime.Token);
-            if (_closed || _topology.SelectedDisplay?.Identity != display.Identity || _topology.SelectedDisplay?.CurrentWallpaperPath != path) return;
-            DisplayWallpaperSize.Text = metadata.Width + " × " + metadata.Height;
-            var source = WallpaperImageSourceCache.Get(path, 180);
-            if (!ReferenceEquals(DisplayWallpaperImage.Source, source))
-                DisplayWallpaperImage.Source = source;
+            var current = await _displayRecovery.GetConnectedInactiveDisplaysAsync(_lifetime.Token);
+            if (_closed || _connectedInactiveDisplays.SequenceEqual(current)) return;
+            _connectedInactiveDisplays = current;
+            RenderInactiveDisplays();
         }
-        catch (Exception) { /* Read-only preview failure does not change wallpaper state. */ }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Connected inactive display discovery failed.");
+            // Do not present stale entries or fall back to historical monitors.
+            _connectedInactiveDisplays = [];
+            if (!_closed) RenderInactiveDisplays();
+        }
     }
-    private void RenderKnownDisplays()
+
+    private void RenderInactiveDisplays()
     {
-        KnownDisplaysList.Children.Clear();
-        foreach (var display in _topology.KnownDisplays.Where(d => !d.IsAvailable)) KnownDisplaysList.Children.Add(Text(display.Name));
-        DisconnectedDisplaysSection.Visibility = KnownDisplaysList.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        InactiveDisplaysList.Children.Clear();
+        foreach (var display in _connectedInactiveDisplays)
+        {
+            var name = display.Name;
+            if (!string.IsNullOrWhiteSpace(display.MonitorDevicePath))
+            {
+                // Historical records may supply a label only for an endpoint present in
+                // the fresh native result. They never decide whether it is connected.
+                var matches = _lastSnapshot?.KnownDisplays.Where(item => string.Equals(
+                    item.Display.LastConnection?.MonitorDevicePath, display.MonitorDevicePath,
+                    StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (matches is { Length: 1 })
+                    name = _aliases?.Resolve(matches[0].Display.Id, name) ?? name;
+            }
+            var row = new StackPanel { Spacing = 2 };
+            row.Children.Add(Text(name));
+            row.Children.Add(Text("Connected · Disabled", "DisplayCoreMetadataTextStyle"));
+            InactiveDisplaysList.Children.Add(row);
+        }
+        InactiveDisplaysSection.Visibility = InactiveDisplaysList.Children.Count == 0
+            ? Visibility.Collapsed : Visibility.Visible;
     }
     private void TopologySelectionChanged(object sender, EventArgs args)
     { TopologySurface.Show(_topology); DisplaysTopology.Show(_topology); UpdateDisplayLayoutActions(); RenderSelectedDisplay(); }
@@ -1331,6 +1377,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             ? Visibility.Collapsed : Visibility.Visible;
         AutomationProperties.SetName(WallpaperWarningActionLink, warningAction == "settings"
             ? "Open Windows Background settings" : "Restore saved per-display wallpapers");
+        ToolTipService.SetToolTip(WallpaperWarningActionLink, warningAction == "settings"
+            ? "Open Windows background settings" : "Restore saved per-display wallpapers");
     }
     private static void SetWarning(InfoBar bar, string title, IEnumerable<string> warnings)
     {
@@ -1408,7 +1456,9 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         {
             var result = await _displayRecovery.RestoreAllDisplaysAsync(_lifetime.Token);
             if (_closed) return;
-            ShowMessage(result.Succeeded ? "Display recovery complete" : "Display recovery failed",
+            ShowMessage(result.Succeeded
+                    ? result.Changed ? "All displays enabled" : "Displays already enabled"
+                    : "Couldn't enable all displays",
                 result.Message, result.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error);
             await RefreshAsync();
             await ReloadProfilesAsync();
@@ -1416,8 +1466,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception)
         {
-            if (!_closed) ShowMessage("Display recovery failed",
-                "DisplayCore couldn't restore the connected displays.", InfoBarSeverity.Error);
+            if (!_closed) ShowMessage("Couldn't enable all displays",
+                "DisplayCore couldn't enable the connected displays.", InfoBarSeverity.Error);
         }
         finally
         {
@@ -1450,80 +1500,90 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
     private void ManageProfilesClicked(object sender, RoutedEventArgs args) => Navigate("Profiles");
-    private void ChangeWallpaperClicked(object sender, RoutedEventArgs args)
-    {
-        _wallpaperInteraction.ClearApply();
-        Navigate("Wallpapers");
-    }
     private async void WindowsSettingsClicked(object sender, RoutedEventArgs args) => await ShellActionAsync(WindowsShell.OpenDisplaySettingsAsync);
     private async void DisplayTroubleClicked(object sender, RoutedEventArgs args)
     {
-        static Border Step(string number, string title, string detail)
+        TextBlock HelpText(string copy, string style, string brush) => new()
         {
-            var badge = new Border
+            Text = copy,
+            TextWrapping = TextWrapping.Wrap,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources[style],
+            Foreground = ResourceBrush(brush)
+        };
+
+        Expander Topic(string title, string detail, bool logs = false)
+        {
+            var copy = new StackPanel { Spacing = 10 };
+            copy.Children.Add(HelpText(detail, "DisplayCoreMetadataTextStyle", "DisplayCoreTextSecondaryBrush"));
+            if (logs)
             {
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreTroubleshootingBadgeStyle"],
-                Child = new TextBlock
+                var openLogs = new Button
                 {
-                    Text = number,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataLabelStyle"]
-                }
-            };
-            var copy = new StackPanel { Spacing = 2 };
-            copy.Children.Add(new TextBlock
+                    Content = "Open logs folder",
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreSecondaryButtonStyle"]
+                };
+                openLogs.Click += OpenLogsClicked;
+                ToolTipService.SetToolTip(openLogs, "Open the diagnostic logs folder");
+                copy.Children.Add(openLogs);
+            }
+            return new Expander
             {
-                Text = title,
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyStrongTextStyle"]
-            });
-            copy.Children.Add(new TextBlock
-            {
-                Text = detail,
-                TextWrapping = TextWrapping.Wrap,
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreMetadataTextStyle"]
-            });
-            var row = new Grid { ColumnSpacing = 10 };
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            row.Children.Add(badge);
-            Grid.SetColumn(copy, 1);
-            row.Children.Add(copy);
-            return new Border
-            {
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreTroubleshootingStepStyle"],
-                Child = row
+                Header = HelpText(title, "DisplayCoreBodyStrongTextStyle", "DisplayCoreTextPrimaryBrush"),
+                Content = copy,
+                IsExpanded = false,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(0)
             };
         }
 
         var content = new StackPanel
         {
-            MinWidth = 280,
-            MaxWidth = 430,
+            Width = Math.Min(430, Math.Max(240, ShellContent.ActualWidth - 100)),
             Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Stretch
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            RequestedTheme = PrimaryNavigation.ActualTheme
         };
-        content.Children.Add(new TextBlock
-        {
-            Text = "Try these in order. Your saved profiles and wallpapers will not be changed.",
-            TextWrapping = TextWrapping.Wrap,
-            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreBodyTextStyle"]
-        });
-        content.Children.Add(Step("1", "Check the connection", "Confirm the monitor has power and the correct cable and input are selected."));
-        content.Children.Add(Step("2", "Refresh DisplayCore", "Scan Windows again for connected and disconnected displays."));
-        content.Children.Add(Step("3", "Check Windows", "Open Windows Display Settings if the monitor still does not appear."));
+        content.Children.Add(HelpText("Choose the issue you're seeing.",
+            "DisplayCoreMetadataTextStyle", "DisplayCoreTextSecondaryBrush"));
+        content.Children.Add(Topic("A display is missing",
+            "Check the monitor's power, input and cable, then refresh. If it is connected but disabled, use Enable all displays on the Displays page. If Windows cannot detect it either, check the cable or dock connection."));
+        content.Children.Add(Topic("Resolution or rotation looks wrong",
+            "After applying a change, choose Revert in the confirmation window or let its countdown finish. If restoration needs attention, open Windows Settings to review the current display setup."));
+        content.Children.Add(Topic("A wallpaper won't change",
+            "Check that you've selected the intended display and a valid picture. If Windows is using a slideshow, switch its background to Picture before retrying."));
+        content.Children.Add(Topic("The app is slow or an action fails",
+            "Enable Diagnostic logging in Settings if the issue repeats. Share the latest log with a description of what you changed.", logs: true));
 
         var dialog = new ContentDialog
         {
             XamlRoot = ShellContent.XamlRoot,
-            Title = "Displays not showing up?",
-            Content = content,
+            RequestedTheme = PrimaryNavigation.ActualTheme,
+            Title = HelpText("Troubleshooting", "DisplayCoreSectionTitleTextStyle", "DisplayCoreTextPrimaryBrush"),
+            Background = ResourceBrush("DisplayCoreSurfaceBrush"),
+            Foreground = ResourceBrush("DisplayCoreTextPrimaryBrush"),
+            Content = new ScrollViewer
+            {
+                Content = content,
+                MaxHeight = Math.Min(400, Math.Max(160, ShellContent.ActualHeight - 220)),
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            },
             PrimaryButtonText = "Refresh now",
             SecondaryButtonText = "Windows Settings",
             CloseButtonText = "Close",
+            PrimaryButtonStyle = ButtonStyleWithHelp("AccentButtonStyle", "Refresh connected display information"),
+            SecondaryButtonStyle = ButtonStyleWithHelp("DisplayCoreSecondaryButtonStyle", "Open Windows Display Settings"),
+            CloseButtonStyle = ButtonStyleWithHelp("DisplayCoreSecondaryButtonStyle", "Close troubleshooting help"),
             DefaultButton = ContentDialogButton.Primary,
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreProfileDialogStyle"]
         };
+        // ContentDialog's popup is outside the page tree: resolve its chrome from the app theme too.
+        dialog.Resources["ContentDialogBackground"] = ResourceBrush("DisplayCoreSurfaceBrush");
+        dialog.Resources["ContentDialogTopOverlay"] = ResourceBrush("DisplayCoreSurfaceBrush");
         var result = await dialog.ShowAsync();
         if (result == ContentDialogResult.Secondary)
         {
@@ -1734,7 +1794,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         var light = AppearancePresentation.ResolveEffectiveLight(preference,
             PrimaryNavigation.ActualTheme == ElementTheme.Light);
         GlobalThemeToggle.IsChecked = light;
-        ToolTipService.SetToolTip(GlobalThemeToggle, light ? "Switch to Dark" : "Switch to Light");
+        ToolTipService.SetToolTip(GlobalThemeToggle, light ? "Switch to dark theme" : "Switch to light theme");
         RetargetThemeToggle(light);
         var requestedTheme = preference switch { AppearancePreference.Light => ElementTheme.Light, AppearancePreference.Dark => ElementTheme.Dark, _ => ElementTheme.Default };
         RootLayout.RequestedTheme = requestedTheme;
@@ -1749,7 +1809,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             _updatingAppearance = true;
             var light = PrimaryNavigation.ActualTheme == ElementTheme.Light;
             GlobalThemeToggle.IsChecked = light;
-            ToolTipService.SetToolTip(GlobalThemeToggle, light ? "Switch to Dark" : "Switch to Light");
+            ToolTipService.SetToolTip(GlobalThemeToggle, light ? "Switch to dark theme" : "Switch to light theme");
             RetargetThemeToggle(light);
             _updatingAppearance = false;
         }
@@ -1843,6 +1903,14 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
         GlobalThemeTrackBrush.Color = track;
         GlobalThemeMaskBrush.Color = track;
         GlobalThemeDiskBrush.Color = disk;
+        // The icon transition follows the existing knob animation, including reduced motion.
+        var daylight = Math.Clamp((diskX - ThemeTogglePresentation.DarkDiskX)
+            / ThemeTogglePresentation.DiskTravel, 0, 1);
+        GlobalThemeSunIcon.Opacity = daylight;
+        GlobalThemeMoonIcon.Opacity = 1 - daylight;
+        GlobalThemeMoonHint.Opacity = .38 * daylight;
+        GlobalThemeSunHint.Opacity = .38 * (1 - daylight);
+        GlobalThemeSunRotation.Angle = -45 * (1 - daylight);
     }
 
     private static Windows.UI.Color ColorFromArgb(uint value) => Windows.UI.Color.FromArgb(
@@ -1944,6 +2012,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     }
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        CancelProfileDrag();
         _closed = true; _toastVersion++; _relativeTimer.Stop();
         _displaySettingsConfirmationTimer.Stop();
         CloseDisplaySettingsConfirmationWindows();

@@ -157,6 +157,19 @@ public static class ContextPanelPresentation
             : Math.Clamp((availableHeight - 420) * .2, MinimumBottomInset, MaximumBottomInset);
 }
 
+public static class DisplaysWorkspacePresentation
+{
+    public const double MinimumHeight = 420;
+    public const double MaximumHeight = 600;
+    public const double ViewportShare = .6;
+
+    // No width breakpoint or dependency on asynchronously measured settings content.
+    public static double HeightForViewport(double viewportHeight) =>
+        !double.IsFinite(viewportHeight) || viewportHeight <= 0
+            ? MinimumHeight
+            : Math.Clamp(viewportHeight * ViewportShare, MinimumHeight, MaximumHeight);
+}
+
 public static class TopologyViewportPresentation
 {
     public const double MinimumHeight = 280;
@@ -219,16 +232,33 @@ public static class WallpaperSelectionPresentation
     public const double SelectorInset = 9;
 }
 
+// Geometry for the Profiles list only; editor state and profile commands are unchanged.
+public readonly record struct ProfilesListLayout(double Width, double Left)
+{
+    public const double MaximumWidth = 1100;
+    public const double EditorShare = .34;
+    public const double EditorGap = 22;
+
+    public static ProfilesListLayout Measure(double availableWidth, double editorShare, bool alignLeft)
+    {
+        var available = double.IsFinite(availableWidth) && availableWidth > 0 ? availableWidth : MaximumWidth;
+        var share = double.IsFinite(editorShare) ? Math.Clamp(editorShare, 0, 1) : 0;
+        var paneWidth = Math.Max(1, available * (1 - share));
+        var width = Math.Min(MaximumWidth, paneWidth);
+        return new(width, alignLeft ? 0 : (paneWidth - width) / 2);
+    }
+}
+
 public static class ProfilePreviewPresentation
 {
     public const double DashboardMinimumWidth = 148;
     public const double DashboardMaximumWidth = 180;
     public const double DashboardHeight = 94;
-    public const double ProfilesMinimumWidth = 190;
-    public const double ProfilesMaximumWidth = 270;
-    public const double ProfilesHeight = 112;
+    public const double ProfilesMinimumWidth = 160;
+    public const double ProfilesMaximumWidth = 230;
+    public const double ProfilesHeight = 96;
     public const double ProfilesRowViewportInset = 12;
-    public const double ProfilesRowInitialWidth = 1160;
+    public const double ProfilesRowInitialWidth = ProfilesListLayout.MaximumWidth - ProfilesRowViewportInset;
 
     public static double DashboardWidth(double availableWidth) =>
         ResponsiveWidth(availableWidth, .48, DashboardMinimumWidth, DashboardMaximumWidth);

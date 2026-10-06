@@ -67,28 +67,28 @@ public sealed class AppearanceSettingsTests
     }
 
     [TestMethod]
-    public void Reference_toggle_geometry_and_normal_colors_are_exact()
+    public void Refined_toggle_geometry_and_normal_colors_are_exact()
     {
-        Assert.AreEqual(48d, ThemeTogglePresentation.TrackWidth);
-        Assert.AreEqual(28d, ThemeTogglePresentation.TrackHeight);
-        Assert.AreEqual(14d, ThemeTogglePresentation.TrackRadius);
-        Assert.AreEqual(20d, ThemeTogglePresentation.DiskSize);
+        Assert.AreEqual(64d, ThemeTogglePresentation.TrackWidth);
+        Assert.AreEqual(32d, ThemeTogglePresentation.TrackHeight);
+        Assert.AreEqual(16d, ThemeTogglePresentation.TrackRadius);
+        Assert.AreEqual(24d, ThemeTogglePresentation.DiskSize);
         Assert.AreEqual(4d, ThemeTogglePresentation.DiskY);
         Assert.AreEqual(4d, ThemeTogglePresentation.DarkDiskX);
-        Assert.AreEqual(24d, ThemeTogglePresentation.LightDiskX);
-        Assert.AreEqual(20d, ThemeTogglePresentation.DiskTravel);
+        Assert.AreEqual(36d, ThemeTogglePresentation.LightDiskX);
+        Assert.AreEqual(32d, ThemeTogglePresentation.DiskTravel);
         Assert.AreEqual(2d, ThemeTogglePresentation.MaskRight);
         Assert.AreEqual(32d, ThemeTogglePresentation.MaskDarkSize);
         Assert.AreEqual(1d, ThemeTogglePresentation.MaskLightSize);
-        Assert.AreEqual(14d, ThemeTogglePresentation.MaskDarkX);
-        Assert.AreEqual(45d, ThemeTogglePresentation.MaskLightX);
-        Assert.AreEqual(46d, ThemeTogglePresentation.MaskRightEdge);
+        Assert.AreEqual(30d, ThemeTogglePresentation.MaskDarkX);
+        Assert.AreEqual(61d, ThemeTogglePresentation.MaskLightX);
+        Assert.AreEqual(62d, ThemeTogglePresentation.MaskRightEdge);
 
         var light = ThemeTogglePresentation.State(light: true);
-        Assert.AreEqual(24d, light.DiskX);
+        Assert.AreEqual(36d, light.DiskX);
         Assert.AreEqual(1d, light.MaskWidth);
         Assert.AreEqual(1d, light.MaskHeight);
-        Assert.AreEqual(14d, light.MaskY);
+        Assert.AreEqual(16d, light.MaskY);
         Assert.AreEqual(.5d, light.MaskRadius);
         Assert.AreEqual(0xff404346u, light.TrackColor);
         Assert.AreEqual(0xffdce0e3u, light.DiskColor);

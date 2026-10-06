@@ -32,10 +32,13 @@ public sealed class DisplayTopologySurface : Canvas
     private double _dragUnit = 1;
 
     public bool FitHeightToTopology { get; set; }
+    public double MaximumCompositionWidth { get; set; } = TopologyViewportPresentation.MaximumCompositionWidth;
     public bool IsInteractive { get; set; }
     public bool ShowDisplayNumbers { get; set; } = true;
 
-    private double DisplayNumberAreaHeight => ShowDisplayNumbers ? NumberBadgeAreaHeight : 0;
+    // Keep the same camera bounds on Dashboard and Displays. Hiding the numbers
+    // must not enlarge the screen previews by giving their reserved space back.
+    private double DisplayNumberAreaHeight => NumberBadgeAreaHeight;
 
     public DisplayTopologySurface()
     {
@@ -123,7 +126,7 @@ public sealed class DisplayTopologySurface : Canvas
                 visual => (Left: GetLeft(visual.Container), Top: GetTop(visual.Container)))
             : null;
         var usableWidth = Math.Max(1, ActualWidth - SafeInset * 2);
-        usableWidth = Math.Min(usableWidth, TopologyViewportPresentation.MaximumCompositionWidth);
+        usableWidth = Math.Min(usableWidth, MaximumCompositionWidth);
         var viewportLeft = (ActualWidth - usableWidth) / 2;
         var numberAreaHeight = DisplayNumberAreaHeight;
         var usableHeight = Math.Max(1, ActualHeight - SafeInset * 2 - numberAreaHeight);
@@ -241,6 +244,8 @@ public sealed class DisplayTopologySurface : Canvas
         };
         button.RenderTransformOrigin = new Point(.5, .5);
         button.Click += TileClicked;
+        ToolTipService.SetToolTip(button, IsInteractive
+            ? "Select this display or drag to rearrange it" : "Select this display");
 
         var caption = new StackPanel { Spacing = 2, Margin = new Thickness(3, 4, 3, 0) };
         caption.Children.Add(new TextBlock

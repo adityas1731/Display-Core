@@ -69,7 +69,8 @@ public sealed class WindowsDisplayBrightnessService : IDisplayBrightnessService
             return result;
         }
         catch (Exception exception) when (exception is DisplayDiscoveryException
-            or ManagementException or ExternalException or InvalidOperationException)
+            or ManagementException or ExternalException or InvalidOperationException
+            or PlatformNotSupportedException)
         {
             _logger.LogWarning(exception,
                 "BRIGHTNESS capability display={DisplayId}; result=unsupported.", displayId);

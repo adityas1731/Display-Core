@@ -391,6 +391,9 @@ public sealed class BackgroundUtilityTests
     private sealed class Recovery : IDisplayRecoveryService
     {
         public int Calls;
+        public Task<IReadOnlyList<ConnectedInactiveDisplay>> GetConnectedInactiveDisplaysAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ConnectedInactiveDisplay>>([]);
         public Task<DisplayRecoveryResult> RestoreAllDisplaysAsync(CancellationToken cancellationToken = default)
         {
             Calls++;

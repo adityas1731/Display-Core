@@ -46,6 +46,7 @@ internal sealed class DisplaySettingsConfirmationWindow : Window
             MinWidth = 96
         };
         keepButton.Click += (_, _) => _keep();
+        ToolTipService.SetToolTip(keepButton, "Keep the new display settings");
         var revertButton = new Button
         {
             Content = "Revert",
@@ -53,6 +54,7 @@ internal sealed class DisplaySettingsConfirmationWindow : Window
             MinWidth = 96
         };
         revertButton.Click += (_, _) => _revert();
+        ToolTipService.SetToolTip(revertButton, "Restore the previous display settings");
         _countdown = new TextBlock
         {
             Style = ResourceStyle("DisplayCoreMetadataTextStyle"),

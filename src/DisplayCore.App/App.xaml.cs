@@ -183,6 +183,11 @@ public partial class App : Microsoft.UI.Xaml.Application
                 displayScale, advancedColor, colorProfiles, brightness),
             new DisplaySettingsTransactionService(displayModes, displayLayout, displayScale,
                 loggerFactory.CreateLogger<DisplaySettingsTransactionService>()), brightness);
+        var profileOrder = new ProfileOrderPreferences(new JsonProfileOrderStore(JsonProfileOrderStore.DefaultPath));
+        try { await profileOrder.LoadAsync(); }
+        catch (ProfileOrderException exception)
+        { _logger.LogWarning(exception, "Saved profile order is unavailable; using the default order."); }
+        window.ConfigureProfileOrder(profileOrder);
         window.StartDiscovery(new DisplayDiscoveryService(wallpaperProvider, refreshSource,
             loggerFactory.CreateLogger<DisplayDiscoveryService>()), profiles, commands, notificationWarning);
 

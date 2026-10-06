@@ -59,14 +59,14 @@ public readonly record struct ThemeToggleVisualState(
 
 public static class ThemeTogglePresentation
 {
-    public const double TrackWidth = 48;
-    public const double TrackHeight = 28;
-    public const double TrackRadius = 14;
-    public const double DiskSize = 20;
+    public const double TrackWidth = 64;
+    public const double TrackHeight = 32;
+    public const double TrackRadius = TrackHeight / 2;
+    public const double DiskSize = 24;
     public const double DiskY = 4;
     public const double DarkDiskX = 4;
-    public const double LightDiskX = 24;
-    public const double DiskTravel = 20;
+    public const double LightDiskX = TrackWidth - DarkDiskX - DiskSize;
+    public const double DiskTravel = LightDiskX - DarkDiskX;
     public const double MaskRight = 2;
     public const double MaskDarkSize = 32;
     public const double MaskLightSize = 1;
@@ -77,7 +77,7 @@ public static class ThemeTogglePresentation
 
     public static ThemeToggleVisualState State(bool light,
         ThemeToggleInteraction interaction = ThemeToggleInteraction.Normal) => light
-        ? new(LightDiskX, MaskLightSize, MaskLightSize, 14, .5,
+        ? new(LightDiskX, MaskLightSize, MaskLightSize, TrackHeight / 2, .5,
             TrackColor(true, interaction), 0xffdce0e3)
         : new(DarkDiskX, MaskDarkSize, MaskDarkSize, -2, 16,
             TrackColor(false, interaction), 0xff2d2f31);

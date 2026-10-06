@@ -237,6 +237,7 @@ public sealed partial class MainWindow
         };
         content.Padding = new Thickness(8);
         button.Click += WallpaperSelectedClicked;
+        ToolTipService.SetToolTip(button, "Choose this wallpaper for the selected displays");
         AutomationProperties.SetName(button, $"{entry.Item.FileName}, {entry.Item.Width} by {entry.Item.Height}, "
             + (entry.IsAvailable ? "available" : "unavailable"));
         var selector = new Button
@@ -260,7 +261,8 @@ public sealed partial class MainWindow
         selector.Click += WallpaperSelectionClicked;
         AutomationProperties.SetName(selector, selectedForRemoval
             ? $"Deselect {entry.Item.FileName}" : $"Select {entry.Item.FileName} for removal");
-        ToolTipService.SetToolTip(selector, selectedForRemoval ? "Deselect" : "Select");
+        ToolTipService.SetToolTip(selector, selectedForRemoval
+            ? "Deselect this wallpaper for removal" : "Select this wallpaper for removal");
         return new Grid
         {
             Tag = entry.Item.Id,
@@ -430,7 +432,8 @@ public sealed partial class MainWindow
             selector.Content = selected ? AppIcon("DisplayCoreCheckIconSource", 11) : null;
             AutomationProperties.SetName(selector, selected
                 ? "Deselect wallpaper" : "Select wallpaper for removal");
-            ToolTipService.SetToolTip(selector, selected ? "Deselect" : "Select for removal");
+            ToolTipService.SetToolTip(selector, selected
+                ? "Deselect this wallpaper for removal" : "Select this wallpaper for removal");
         }
     }
 

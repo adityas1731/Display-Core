@@ -274,16 +274,16 @@ public sealed class InterfaceWorkflowTests
         Assert.AreEqual(expected, ProfilePreviewPresentation.DashboardWidth(available), .001);
 
     [DataTestMethod]
-    [DataRow(0d, 270d)]
-    [DataRow(500d, 190d)]
-    [DataRow(700d, 190d)]
-    [DataRow(875d, 236.25d)]
-    [DataRow(1200d, 270d)]
+    [DataRow(0d, 230d)]
+    [DataRow(500d, 160d)]
+    [DataRow(700d, 189d)]
+    [DataRow(875d, 230d)]
+    [DataRow(1200d, 230d)]
     public void Profiles_page_preview_width_scales_proportionally_within_bounds(double available, double expected) =>
         Assert.AreEqual(expected, ProfilePreviewPresentation.ProfilesWidth(available), .001);
 
     [DataTestMethod]
-    [DataRow(0d, 1160d)]
+    [DataRow(0d, 1088d)]
     [DataRow(800d, 788d)]
     [DataRow(1100d, 1088d)]
     [DataRow(1172d, 1160d)]
