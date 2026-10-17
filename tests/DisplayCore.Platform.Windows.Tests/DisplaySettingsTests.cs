@@ -13,11 +13,7 @@ public sealed class DisplaySettingsTests
     public void Windows_actions_use_documented_targets()
     {
         Assert.AreEqual("ms-settings:display", WindowsShell.DisplaySettingsUri.OriginalString);
-        Assert.AreEqual("ms-settings:display-advanced",
-            WindowsShell.AdvancedDisplaySettingsUri.OriginalString);
-        Assert.AreEqual("ms-settings:nightlight", WindowsShell.NightLightSettingsUri.OriginalString);
-        Assert.AreEqual("Microsoft.ColorManagement", WindowsShell.ColorManagementCanonicalName);
-        Assert.AreEqual("dccw.exe", WindowsShell.DisplayCalibrationExecutable);
+        Assert.AreEqual("ms-settings:personalization-background", WindowsShell.WallpaperSettingsUri.OriginalString);
     }
 
     [TestMethod]

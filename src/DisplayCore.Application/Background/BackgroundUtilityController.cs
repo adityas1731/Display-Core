@@ -1,4 +1,5 @@
 using DisplayCore.Application.Diagnostics;
+using DisplayCore.Application.Displays;
 using DisplayCore.Application.Hotkeys;
 using DisplayCore.Application.Profiles;
 using DisplayCore.Application.Startup;
@@ -24,7 +25,8 @@ public sealed class BackgroundUtilityController(
     Action exit,
     ILogger<BackgroundUtilityController>? logger = null,
     IStartMinimizedPreference? startMinimizedPreference = null,
-    IDisplayRecoveryService? displayRecovery = null) : IBackgroundSettings, IDisposable
+    IDisplayRecoveryService? displayRecovery = null,
+    DisplayMutationCoordinator? mutations = null) : IBackgroundSettings, IDisposable
 {
     private readonly ILogger<BackgroundUtilityController> _logger = FailureIsolatedLogger.Wrap(logger);
     private readonly CancellationTokenSource _lifetime = new();
@@ -317,6 +319,14 @@ public sealed class BackgroundUtilityController(
     private async Task RestoreAllDisplaysAsync()
     {
         if (displayRecovery is null || _disposed || Interlocked.CompareExchange(ref _applying, 1, 0) != 0) return;
+        using var mutation = mutations?.TryAcquire();
+        if (mutations is not null && mutation is null)
+        {
+            Volatile.Write(ref _applying, 0);
+            SafeNotify("Display change already running", "Wait for the current operation or confirmation to finish.",
+                UserNotificationSeverity.Information);
+            return;
+        }
         try
         {
             UpdateTray();

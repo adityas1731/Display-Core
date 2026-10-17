@@ -89,8 +89,6 @@ public sealed class WallpaperInteractionState
             _applyTargets.Remove(result.DisplayId);
     }
 
-    public void ClearApplyTargets() => _applyTargets.Clear();
-
     public void ClearApply()
     {
         ApplySelection = null;

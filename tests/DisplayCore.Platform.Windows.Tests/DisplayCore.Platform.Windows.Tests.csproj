@@ -12,5 +12,6 @@
     <PackageReference Include="MSTest.TestFramework" Version="3.1.1" />
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
     <ProjectReference Include="..\..\src\DisplayCore.Platform.Windows\DisplayCore.Platform.Windows.csproj" />
+    <ProjectReference Include="..\..\src\DisplayCore.Remote\DisplayCore.Remote.csproj" />
   </ItemGroup>
 </Project>

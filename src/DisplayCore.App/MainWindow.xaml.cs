@@ -51,6 +51,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private DisplaySettingsCandidate? _displaySettingsCandidate;
     private DisplaySettingsCandidate? _provisionalDisplaySettingsCandidate;
     private readonly DisplaySettingsNotificationGate _displaySettingsNotifications = new();
+    private DisplayMutationCoordinator _mutations = new();
+    private IDisposable? _displaySettingsMutation;
     private DisplayIdentity? _loadedDisplaySettingsIdentity;
     private readonly DisplaySettingsLoadState _displaySettingsLoad = new();
     private CancellationTokenSource? _brightnessCommitDelay;
@@ -124,6 +126,14 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     public event EventHandler? ProfilesChanged;
     public event EventHandler? ReallyClosed;
     public void RefreshDisplays() => _ = RefreshAsync();
+    public void ConfigureMutationCoordinator(DisplayMutationCoordinator mutations) => _mutations = mutations;
+    private IDisposable? AcquireDisplayMutation()
+    {
+        var lease = _mutations.TryAcquire();
+        if (lease is null) ShowMessage("Display change already running",
+            "Wait for the current display operation or confirmation to finish.", InfoBarSeverity.Informational);
+        return lease;
+    }
     public void ConfigureCloseRequest(Func<bool> closeRequested) => _closeRequested = closeRequested;
     public void ConfigureLogging(ILogger<MainWindow> logger) =>
         _logger = logger ?? NullLogger<MainWindow>.Instance;
@@ -190,7 +200,7 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             _ = SetWallpaperPanelAsync(false);
         }
         var pages = new (FrameworkElement Element, string Page)[] { (DashboardPage, "Dashboard"), (DisplaysPage, "Displays"),
-            (ProfilesPage, "Profiles"), (WallpapersPage, "Wallpapers"), (SettingsPage, "Settings") };
+            (ProfilesPage, "Profiles"), (WallpapersPage, "Wallpapers"), (RemoteControlPage, "RemoteControl"), (SettingsPage, "Settings") };
         var target = pages.First(pair => pair.Page == page).Element;
         var changedPage = !string.Equals(_currentPage, page, StringComparison.Ordinal);
         foreach (var pair in pages) pair.Element.Visibility = pair.Element == target
@@ -820,6 +830,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
             || _displayBrightness is null
             || _displaySettingsCandidate is not { } candidate || !candidate.Brightness.CanWrite)
             return;
+        using var mutation = AcquireDisplayMutation();
+        if (mutation is null) return;
         _applyingBrightness = true;
         _brightnessUserChanged = false;
         DisplayBrightnessSlider.IsEnabled = false;
@@ -910,6 +922,9 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     {
         if (_applyingDisplaySettings || _displaySettingsTransaction is null
             || _displaySettingsCandidate is not { IsDirty: true } candidate) return;
+        var mutation = AcquireDisplayMutation();
+        if (mutation is null) return;
+        _displaySettingsMutation = mutation;
         _applyingDisplaySettings = true;
         _displaySettingsNotifications.Begin();
         var provisionalStarted = false;
@@ -1101,14 +1116,18 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
 
     private async Task CompleteOwnedDisplaySettingsTransactionAsync()
     {
-        var hadDeferredNotification = _displaySettingsNotifications.Complete();
-        if (!_closed)
+        try
         {
-            _logger.LogInformation(
-                "DisplayCore-owned settings transaction completed; refreshing monitor captions from Windows. Deferred notification={DeferredNotification}.",
-                hadDeferredNotification);
-            await RefreshAsync(invalidateDisplaySettings: true);
+            var hadDeferredNotification = _displaySettingsNotifications.Complete();
+            if (!_closed)
+            {
+                _logger.LogInformation(
+                    "DisplayCore-owned settings transaction completed; refreshing monitor captions from Windows. Deferred notification={DeferredNotification}.",
+                    hadDeferredNotification);
+                await RefreshAsync(invalidateDisplaySettings: true);
+            }
         }
+        finally { _displaySettingsMutation?.Dispose(); _displaySettingsMutation = null; }
     }
 
     private async Task<bool> PromoteDisplaySettingsBaselineAsync(DisplaySettingsCandidate candidate,
@@ -1161,16 +1180,6 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
 
     private async void RefreshDisplaysClicked(object sender, RoutedEventArgs args) =>
         await RefreshAsync(manual: true);
-    private async void OpenAdvancedDisplayClicked(object sender, RoutedEventArgs args) =>
-        await ShellActionAsync(WindowsShell.OpenAdvancedDisplaySettingsAsync);
-    private async void OpenNightLightClicked(object sender, RoutedEventArgs args) =>
-        await ShellActionAsync(WindowsShell.OpenNightLightSettingsAsync);
-    private async void OpenHdrSettingsClicked(object sender, RoutedEventArgs args) =>
-        await ShellActionAsync(WindowsShell.OpenHdrSettingsAsync);
-    private async void OpenColorManagementClicked(object sender, RoutedEventArgs args) =>
-        await ShellActionAsync(WindowsShell.OpenColorManagementAsync);
-    private async void OpenDisplayCalibrationClicked(object sender, RoutedEventArgs args) =>
-        await ShellActionAsync(WindowsShell.OpenDisplayCalibrationAsync);
 
     private sealed record ResolutionChoice(DisplayResolution Value)
     {
@@ -1280,6 +1289,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     {
         if (!EnsureBackgroundActivity() || _displayLayout is null || _applyingDisplayLayout
             || !_topology.CanApplyPendingLayout) return;
+        using var mutation = AcquireDisplayMutation();
+        if (mutation is null) return;
         DisplayLayoutRequest request;
         try { request = _topology.CreateLayoutRequest(); }
         catch (InvalidOperationException exception)
@@ -1450,6 +1461,8 @@ public sealed partial class MainWindow : Window, IBackgroundWindow
     private async void RestoreAllDisplaysClicked(object sender, RoutedEventArgs args)
     {
         if (!EnsureBackgroundActivity() || _displayRecovery is null || _applyingProfileRecovery) return;
+        using var mutation = AcquireDisplayMutation();
+        if (mutation is null) return;
         _applyingProfileRecovery = true;
         RestoreAllDisplaysButton.IsEnabled = false;
         try

@@ -1364,23 +1364,6 @@ public sealed partial class MainWindow
         if (ReferenceEquals(sender, ProfileBody)) _ = SetDrawerAsync(ProfileDrawer, ProfileListHost, ProfileBody, ProfileListColumn, ProfileDrawerColumn, _creation.IsOpen, animate: false);
     }
 
-    private Border CreateHotkeyIssue(string label, string description)
-    {
-        var pill = new Border
-        {
-            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreIssuePillStyle"],
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = label,
-                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["DisplayCoreIssueTextStyle"]
-            }
-        };
-        AutomationProperties.SetName(pill, description);
-        ToolTipService.SetToolTip(pill, description);
-        return pill;
-    }
-
     private static bool TryCaptureHotkey(KeyRoutedEventArgs args, Guid id, HotkeyAction action,
         Guid profileId, out ProfileHotkeyBinding binding)
     {

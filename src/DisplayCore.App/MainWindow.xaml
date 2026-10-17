@@ -27,6 +27,7 @@
     <NavigationViewItem.Icon><PathIcon Data="M8,1 L15,4.5 8,8 1,4.5 Z M2.8,7.4 L8,10 13.2,7.4 15,8.3 8,11.8 1,8.3 Z M2.8,11.2 L8,13.8 13.2,11.2 15,12.1 8,15.6 1,12.1 Z"/></NavigationViewItem.Icon>
    </NavigationViewItem>
    <NavigationViewItem Content="Wallpapers" Tag="Wallpapers"><NavigationViewItem.Icon><PathIcon Data="M1,2 L15,2 15,14 1,14 Z M2.5,3.5 L2.5,11.7 5.7,8.5 8,10.8 10.7,7.6 13.5,10.4 13.5,3.5 Z M5,5 A1.25,1.25 0 1 0 5,7.5 A1.25,1.25 0 1 0 5,5 Z"/></NavigationViewItem.Icon></NavigationViewItem>
+   <NavigationViewItem Content="Remote Control" Tag="RemoteControl"><NavigationViewItem.Icon><FontIcon Glyph="&#xE701;"/></NavigationViewItem.Icon></NavigationViewItem>
    <NavigationViewItem Content="Settings" Tag="Settings"><NavigationViewItem.Icon><SymbolIcon Symbol="Setting"/></NavigationViewItem.Icon></NavigationViewItem>
   </NavigationView.MenuItems>
   <NavigationView.PaneFooter>
@@ -639,12 +640,65 @@
                     </Border>
                 </Grid>
             </Grid>
+   <Grid x:Name="RemoteControlPage" Grid.Row="2" Visibility="Collapsed">
+    <Grid MaxWidth="960" Margin="12,0" HorizontalAlignment="Stretch" RowSpacing="20">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+     <StackPanel Spacing="4"><TextBlock Text="Remote Control" Style="{StaticResource DisplayCorePageTitleTextStyle}"/><TextBlock Text="Control saved profiles from a paired device on your local network." Style="{StaticResource DisplayCoreBodyTextStyle}" TextWrapping="Wrap"/></StackPanel>
+     <ScrollViewer Grid.Row="1" HorizontalContentAlignment="Stretch" Style="{StaticResource DisplayCoreScrollViewerStyle}" Padding="0,0,0,24">
+      <StackPanel x:Name="RemoteControlSection" Spacing="14" SizeChanged="RemoteLayoutSizeChanged">
+       <Border Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="24">
+        <StackPanel Spacing="18">
+         <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Border Width="28" Height="28" CornerRadius="14" Background="{ThemeResource DisplayCoreAccentSoftBrush}" VerticalAlignment="Center"><Ellipse x:Name="RemoteStatusDot" Width="12" Height="12" Fill="{ThemeResource DisplayCoreAccentBrush}" Opacity=".35"/></Border>
+          <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center"><TextBlock x:Name="RemoteStatus" Text="Off" Style="{StaticResource DisplayCoreBodyStrongTextStyle}" TextWrapping="Wrap"/><TextBlock Text="Private LAN only" Style="{StaticResource DisplayCoreMetadataTextStyle}"/></StackPanel>
+          <ToggleSwitch x:Name="RemoteEnabledToggle" Grid.Column="2" IsEnabled="False" OnContent="On" OffContent="Off" Toggled="RemoteEnabledChanged" VerticalAlignment="Center" AutomationProperties.Name="Remote Control" ToolTipService.ToolTip="Enable authenticated profile switching on your private LAN"/>
+         </Grid>
+         <Grid x:Name="RemoteNetworkFields" ColumnSpacing="20" RowSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="RemotePortColumn" Width="170"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <ComboBox x:Name="RemoteNetworkCombo" Header="Network" HorizontalAlignment="Stretch" PlaceholderText="Select a private Wi-Fi or Ethernet address" AutomationProperties.Name="Remote Control network"/>
+          <NumberBox x:Name="RemotePortBox" Grid.Column="1" Header="Port" HorizontalAlignment="Stretch" Minimum="1024" Maximum="65535" Value="48721" SpinButtonPlacementMode="Compact" AutomationProperties.Name="Remote Control port"/>
+         </Grid>
+         <TextBlock x:Name="RemoteNetworkHelp" Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/>
+         <Border Height="1" Background="{ThemeResource DisplayCoreBorderBrush}"/>
+         <Grid x:Name="RemoteAddressFields" ColumnSpacing="20" RowSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="RemoteFallbackColumn" Width="*"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <StackPanel Spacing="7"><TextBlock Text="Server address" Style="{StaticResource DisplayCoreMetadataTextStyle}" ToolTipService.ToolTip="Stable .local address when local discovery is available"/>
+           <Border Background="{ThemeResource DisplayCoreSurfaceSecondaryBrush}" BorderBrush="{ThemeResource DisplayCoreBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12,4">
+            <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock x:Name="RemoteAddress" Text="No listener is running." Style="{StaticResource DisplayCoreBodyTextStyle}" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center"/><Button x:Name="RemoteCopyButton" Grid.Column="1" IsEnabled="False" Click="RemoteCopyClicked" Style="{StaticResource DisplayCoreQuietButtonStyle}" Padding="8" MinWidth="36" AutomationProperties.Name="Copy server address" ToolTipService.ToolTip="Copy the primary Remote Control address"><FontIcon Glyph="&#xE8C8;" FontSize="15"/></Button></Grid>
+           </Border>
+          </StackPanel>
+          <StackPanel x:Name="RemoteFallbackField" Grid.Column="1" Spacing="7"><TextBlock Text="LAN fallback address" Style="{StaticResource DisplayCoreMetadataTextStyle}" ToolTipService.ToolTip="Diagnostic numeric address; may change when DHCP changes"/>
+           <Border Background="{ThemeResource DisplayCoreSurfaceSecondaryBrush}" BorderBrush="{ThemeResource DisplayCoreBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12,4">
+            <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock x:Name="RemoteFallbackAddress" Text="Unavailable" Style="{StaticResource DisplayCoreBodyTextStyle}" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center"/><Button x:Name="RemoteFallbackCopyButton" Grid.Column="1" IsEnabled="False" Click="RemoteFallbackCopyClicked" Style="{StaticResource DisplayCoreQuietButtonStyle}" Padding="8" MinWidth="36" AutomationProperties.Name="Copy LAN fallback address" ToolTipService.ToolTip="Copy the numeric LAN fallback address"><FontIcon Glyph="&#xE8C8;" FontSize="15"/></Button></Grid>
+           </Border>
+          </StackPanel>
+         </Grid>
+         <TextBlock x:Name="RemoteDiscoveryStatus" Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/>
+         <Grid x:Name="RemoteConnectionActions" ColumnSpacing="10" RowSpacing="10" HorizontalAlignment="Left"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <Button x:Name="RemoteRetryButton" Content="Rediscover network" Click="RemoteRetryClicked" Style="{StaticResource DisplayCoreSecondaryButtonStyle}" ToolTipService.ToolTip="Rediscover LAN addresses and retry the selected network without switching adapters or ports"/>
+          <Button x:Name="RemoteOpenButton" Grid.Column="1" IsEnabled="False" Click="RemoteOpenClicked" Style="{StaticResource DisplayCoreSecondaryButtonStyle}" ToolTipService.ToolTip="Open DisplayCore Remote in this PC's browser"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8A7;" FontSize="15"/><TextBlock Text="Open locally"/></StackPanel></Button>
+         </Grid>
+         <Border Background="{ThemeResource DisplayCoreSurfaceSecondaryBrush}" CornerRadius="10" Padding="14,12"><Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><FontIcon Glyph="&#xE72E;" FontSize="17" Foreground="{ThemeResource DisplayCoreTextTertiaryBrush}" VerticalAlignment="Top" Margin="0,3,0,0"/><StackPanel Grid.Column="1" Spacing="4"><TextBlock Text="Local network only. Never port-forward the DisplayCore Remote port." Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/><TextBlock Text="Use a trusted private network. HTTP does not encrypt pairing or device credentials. Mobile consent is not proof of identity." Style="{StaticResource DisplayCoreMetadataTextStyle}" TextWrapping="Wrap"/></StackPanel></Grid></Border>
+        </StackPanel>
+       </Border>
+       <Border Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="24">
+        <StackPanel Spacing="18">
+         <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE8EA;" FontSize="18"/><TextBlock Text="Paired devices" Style="{StaticResource DisplayCoreBodyStrongTextStyle}"/></StackPanel>
+         <StackPanel x:Name="RemoteDeviceList" Spacing="14"/>
+         <Grid x:Name="RemoteDeviceActions" ColumnSpacing="10" RowSpacing="10" HorizontalAlignment="Left"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <Button x:Name="RemotePairButton" IsEnabled="False" Click="RemotePairClicked" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Create a single-use pairing QR and code for 60 seconds"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE710;" FontSize="14"/><TextBlock Text="Pair a new device"/></StackPanel></Button>
+          <Button x:Name="RemoteRevokeAllButton" Grid.Column="1" IsEnabled="False" Click="RemoteRevokeAllClicked" Style="{StaticResource DisplayCoreSecondaryButtonStyle}" ToolTipService.ToolTip="Remove every paired device's access immediately"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE74D;" FontSize="14"/><TextBlock Text="Revoke all devices"/></StackPanel></Button>
+         </Grid>
+        </StackPanel>
+       </Border>
+      </StackPanel>
+     </ScrollViewer>
+    </Grid>
+   </Grid>
    <Grid x:Name="SettingsPage" Grid.Row="2" Visibility="Collapsed">
     <Grid MaxWidth="960" Margin="12,0" HorizontalAlignment="Stretch" RowSpacing="20">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
      <StackPanel Spacing="3">
      <TextBlock Text="Settings" Style="{StaticResource DisplayCorePageTitleTextStyle}"/>
-     <TextBlock Text="Appearance, startup, diagnostics, and app information." Style="{StaticResource DisplayCoreBodyTextStyle}"/>
+     <TextBlock Text="Appearance, startup, remote control, diagnostics, and app information." Style="{StaticResource DisplayCoreBodyTextStyle}"/>
      </StackPanel>
      <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" HorizontalContentAlignment="Stretch" Style="{StaticResource DisplayCoreScrollViewerStyle}">
       <StackPanel HorizontalAlignment="Stretch" Padding="0,0,0,24" Spacing="28">
@@ -679,6 +733,11 @@
            </Grid>
           </StackPanel>
          </Border>
+      </StackPanel>
+
+      <StackPanel Spacing="10">
+       <StackPanel Spacing="3"><TextBlock Text="Remote Control" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/><TextBlock Text="Manage local connections and paired devices." Style="{StaticResource DisplayCoreBodyTextStyle}" TextWrapping="Wrap"/></StackPanel>
+       <Border Style="{StaticResource DisplayCoreSurfaceStyle}" Padding="18,16"><Button Click="RemotePageClicked" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Style="{StaticResource DisplayCoreSecondaryButtonStyle}"><StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE701;" FontSize="18"/><TextBlock Text="Open Remote Control"/></StackPanel></Button></Border>
       </StackPanel>
       <StackPanel Spacing="10">
        <StackPanel Spacing="3"><TextBlock Text="Diagnostics" Style="{StaticResource DisplayCoreSectionTitleTextStyle}"/><TextBlock Text="Optional logs for troubleshooting." Style="{StaticResource DisplayCoreBodyTextStyle}"/></StackPanel>

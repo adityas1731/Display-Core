@@ -20,15 +20,18 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260804001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9169" />
+    <PackageReference Include="QRCoder" Version="1.8.0" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\DisplayCore.Application\DisplayCore.Application.csproj" />
+    <ProjectReference Include="..\DisplayCore.Remote\DisplayCore.Remote.csproj" />
     <ProjectReference Include="..\DisplayCore.Platform.Windows\DisplayCore.Platform.Windows.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <Content Include="Assets\Fonts\Geist-Variable.ttf" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\Fonts\OFL.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Icon\*.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Icon\displaycore.ico" CopyToOutputDirectory="PreserveNewest" />

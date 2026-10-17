@@ -185,10 +185,6 @@ internal static class CcdNative
     internal static extern int SetDisplayConfig(uint pathCount, [In] PathInfo[] paths,
         uint modeCount, [In] ModeInfo[] modes, uint flags);
 
-    [DllImport("user32.dll", EntryPoint = "SetDisplayConfig")]
-    internal static extern int SetDisplayConfigTopology(uint pathCount, nint paths,
-        uint modeCount, nint modes, uint flags);
-
     [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
     internal static extern int GetSourceName(ref SourceName request);
 

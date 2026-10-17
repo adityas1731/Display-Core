@@ -63,16 +63,6 @@ public static class TransientToastPresentation
         string.IsNullOrWhiteSpace(detail) ? title : $"{title} — {detail}";
 }
 
-public static class TransientBannerPresentation
-{
-    public static readonly TimeSpan FullyVisibleDuration = TimeSpan.FromSeconds(9);
-    public static readonly TimeSpan FadeOutDuration = TimeSpan.FromSeconds(1);
-    public static readonly TimeSpan TotalDuration = FullyVisibleDuration + FadeOutDuration;
-
-    public static string Signature(string title, string message, int severity) =>
-        $"{severity}|{title}|{message}";
-}
-
 public static class MotionPresentation
 {
     public static readonly TimeSpan EnterDuration = TimeSpan.FromMilliseconds(260);

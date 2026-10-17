@@ -1,20 +1,24 @@
 using DisplayCore.Application.Diagnostics;
 using DisplayCore.Application.Tray;
+using DisplayCore.Application.Displays;
 using Microsoft.Extensions.Logging;
 
 namespace DisplayCore.Application.Profiles;
 
-public enum ProfileCommandSource { MainWindow, Tray, Hotkey }
+public enum ProfileCommandSource { MainWindow, Tray, Hotkey, Remote }
 
 public sealed record ProfileCommandFeedback(string Title, string Message, UserNotificationSeverity Severity);
 public sealed record ProfileCommandOutcome(bool Accepted, ProfileApplyResult? Result,
     ProfileCommandFeedback? Feedback);
 
 public sealed class ProfileCommandService(IDisplayProfileService profiles,
-    ILogger<ProfileCommandService>? logger = null)
+    ILogger<ProfileCommandService>? logger = null, DisplayMutationCoordinator? mutations = null)
 {
     private readonly ILogger<ProfileCommandService> _logger = FailureIsolatedLogger.Wrap(logger);
     private int _applying;
+    private long _revision;
+    public long StateRevision => Interlocked.Read(ref _revision) + (mutations?.Revision ?? 0);
+    public bool IsBusy => Volatile.Read(ref _applying) != 0 || mutations?.IsBusy == true;
     public Guid? LastAppliedProfileId { get; private set; }
     public Guid? ObservedProfileId { get; set; }
 
@@ -25,8 +29,16 @@ public sealed class ProfileCommandService(IDisplayProfileService profiles,
             return new(false, null, new("Profile switch already running",
                 "Wait for the current display profile operation to finish.", UserNotificationSeverity.Information));
         _logger.LogInformation("Profile {ProfileId} requested from {CommandSource}.", profileId, source);
+        using var mutation = mutations?.TryAcquire();
+        if (mutations is not null && mutation is null)
+        {
+            Volatile.Write(ref _applying, 0);
+            return new(false, null, new("Display change already running",
+                "Wait for the current display operation or confirmation to finish.", UserNotificationSeverity.Information));
+        }
         try
         {
+            Interlocked.Increment(ref _revision);
             var result = await profiles.ApplyAsync(profileId, cancellationToken);
             if (result.Succeeded) LastAppliedProfileId = profileId;
             var feedback = ProfileCommandFeedbackPresentation.Create(profileName, result.Status);

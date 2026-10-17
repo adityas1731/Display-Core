@@ -18,13 +18,6 @@ public static class HotkeyNavigation
         if (index < 0) return direction < 0 ? ordered[^1].Id : ordered[0].Id;
         return ordered[(index + (direction < 0 ? -1 : 1) + ordered.Length) % ordered.Length].Id;
     }
-    public static string ActionName(HotkeyAction action) => action switch
-    {
-        HotkeyAction.ApplyProfile => "Apply Profile", HotkeyAction.NextProfile => "Next Profile",
-        HotkeyAction.PreviousProfile => "Previous Profile", HotkeyAction.OpenDisplayCore => "Open DisplayCore",
-        HotkeyAction.OpenWallpapers => "Open Wallpapers", _ => "Unavailable"
-    };
-
     public static bool IsGlobalAction(HotkeyAction action) => action != HotkeyAction.ApplyProfile;
 
     public static string CaptureText(ProfileHotkeyBinding? binding) =>

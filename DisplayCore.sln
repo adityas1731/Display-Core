@@ -19,6 +19,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DisplayCore.Core.Tests", "t
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DisplayCore.Platform.Windows.Tests", "tests\DisplayCore.Platform.Windows.Tests\DisplayCore.Platform.Windows.Tests.csproj", "{6DA98829-EEDD-48DD-9BE0-C918AC437E7F}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DisplayCore.Remote", "src\DisplayCore.Remote\DisplayCore.Remote.csproj", "{2A84C793-B6B0-4D36-9175-44B6B4215346}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -28,6 +30,10 @@ Global
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{2A84C793-B6B0-4D36-9175-44B6B4215346}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2A84C793-B6B0-4D36-9175-44B6B4215346}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2A84C793-B6B0-4D36-9175-44B6B4215346}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2A84C793-B6B0-4D36-9175-44B6B4215346}.Release|Any CPU.Build.0 = Release|Any CPU
 		{CD6914DE-9B71-4068-922F-38E7B0069B45}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{CD6914DE-9B71-4068-922F-38E7B0069B45}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{CD6914DE-9B71-4068-922F-38E7B0069B45}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -54,6 +60,7 @@ Global
 		{6DA98829-EEDD-48DD-9BE0-C918AC437E7F}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
+		{2A84C793-B6B0-4D36-9175-44B6B4215346} = {FF7CD9B2-A3DF-448A-A83B-A4D683F2A16F}
 		{CD6914DE-9B71-4068-922F-38E7B0069B45} = {FF7CD9B2-A3DF-448A-A83B-A4D683F2A16F}
 		{FFA0C4C6-2B14-4DDF-9228-D0C9779506DD} = {FF7CD9B2-A3DF-448A-A83B-A4D683F2A16F}
 		{0D832B8F-058C-45D2-AAAA-4C97A48CEED6} = {FF7CD9B2-A3DF-448A-A83B-A4D683F2A16F}

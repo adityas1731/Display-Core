@@ -27,8 +27,6 @@
             <SolidColorBrush x:Key="DisplayCoreSegmentSelectedBrush" Color="#FFF1E4C3" />
             <SolidColorBrush x:Key="DisplayCoreSegmentSelectedTextBrush" Color="#FF29251C" />
             <SolidColorBrush x:Key="DisplayCoreDangerBrush" Color="#FFB42318" />
-            <SolidColorBrush x:Key="DisplayCoreWarningSoftBrush" Color="#FFFFF3D6" />
-            <SolidColorBrush x:Key="DisplayCoreWarningBorderBrush" Color="#FFE2C26B" />
             <SolidColorBrush x:Key="DisplayCoreWarningTextBrush" Color="#FF6B5315" />
             <SolidColorBrush x:Key="DisplayCoreRunningStatusBrush" Color="#FF66806D" />
             <SolidColorBrush x:Key="DisplayCorePausedStatusBrush" Color="#FFB42318" />
@@ -69,8 +67,6 @@
             <SolidColorBrush x:Key="DisplayCoreSegmentSelectedBrush" Color="#FFEDE1C4" />
             <SolidColorBrush x:Key="DisplayCoreSegmentSelectedTextBrush" Color="#FF29251C" />
             <SolidColorBrush x:Key="DisplayCoreDangerBrush" Color="#FFFFB4AB" />
-            <SolidColorBrush x:Key="DisplayCoreWarningSoftBrush" Color="#FF3B3422" />
-            <SolidColorBrush x:Key="DisplayCoreWarningBorderBrush" Color="#FF76683B" />
             <SolidColorBrush x:Key="DisplayCoreWarningTextBrush" Color="#FFF1D58A" />
             <SolidColorBrush x:Key="DisplayCoreRunningStatusBrush" Color="#FF789681" />
             <SolidColorBrush x:Key="DisplayCorePausedStatusBrush" Color="#FFFF8A80" />
@@ -108,8 +104,6 @@
             <SolidColorBrush x:Key="DisplayCoreDisplaySelectedBrush" Color="#FFE9E3F8" />
             <SolidColorBrush x:Key="DisplayCoreBadgeBrush" Color="#FFE4DEF4" />
             <SolidColorBrush x:Key="DisplayCoreDangerBrush" Color="#FFB42318" />
-            <SolidColorBrush x:Key="DisplayCoreWarningSoftBrush" Color="#FFFFF3D6" />
-            <SolidColorBrush x:Key="DisplayCoreWarningBorderBrush" Color="#FFE2C26B" />
             <SolidColorBrush x:Key="DisplayCoreWarningTextBrush" Color="#FF6B5315" />
             <SolidColorBrush x:Key="DisplayCoreRunningStatusBrush" Color="#FF66806D" />
             <SolidColorBrush x:Key="DisplayCorePausedStatusBrush" Color="#FFB42318" />
@@ -150,8 +144,6 @@
             <SolidColorBrush x:Key="DisplayCoreDisplaySelectedBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="DisplayCoreBadgeBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="DisplayCoreDangerBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
-            <SolidColorBrush x:Key="DisplayCoreWarningSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
-            <SolidColorBrush x:Key="DisplayCoreWarningBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="DisplayCoreWarningTextBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="DisplayCoreRunningStatusBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="DisplayCorePausedStatusBrush" Color="{ThemeResource SystemColorHighlightColor}" />
@@ -249,13 +241,9 @@
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
         <Setter Property="TextWrapping" Value="NoWrap" />
     </Style>
-    <Style x:Key="DisplayCoreUtilityLabelTextStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
-        <Setter Property="FontSize" Value="15" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="LineHeight" Value="22" />
-        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
-        <Setter Property="TextWrapping" Value="NoWrap" />
+    <Style x:Key="DisplayCoreRemoteDividerStyle" TargetType="Border">
+        <Setter Property="Height" Value="1" />
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreBorderBrush}" />
     </Style>
     <Style x:Key="DisplayCoreSurfaceStyle" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceBrush}" />
@@ -304,16 +292,6 @@
         <Setter Property="IsVerticalRailEnabled" Value="True" />
         <Setter Property="IsVerticalScrollChainingEnabled" Value="True" />
         <Setter Property="ZoomMode" Value="Disabled" />
-    </Style>
-    <Style x:Key="DisplayCoreTopologyFrameStyle" TargetType="Border" BasedOn="{StaticResource DisplayCoreSurfaceStyle}">
-        <Setter Property="Padding" Value="14" />
-    </Style>
-    <Style x:Key="DisplayCoreInfoSurfaceStyle" TargetType="Border">
-        <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceSecondaryBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="6" />
-        <Setter Property="Padding" Value="11,8" />
     </Style>
     <Style x:Key="DisplayCoreQuietButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
         <Setter Property="Background" Value="Transparent" />
@@ -576,19 +554,6 @@
         <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
     </Style>
-    <Style x:Key="DisplayCoreTroubleshootingStepStyle" TargetType="Border">
-        <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceSecondaryBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="9" />
-        <Setter Property="Padding" Value="11,9" />
-    </Style>
-    <Style x:Key="DisplayCoreTroubleshootingBadgeStyle" TargetType="Border">
-        <Setter Property="Width" Value="26" />
-        <Setter Property="Height" Value="26" />
-        <Setter Property="CornerRadius" Value="13" />
-        <Setter Property="Background" Value="{ThemeResource DisplayCoreAccentSoftBrush}" />
-    </Style>
     <Style x:Key="DisplayCoreDisclosureHeaderButtonStyle" TargetType="Button"
            BasedOn="{StaticResource DisplayCoreQuietButtonStyle}">
         <Setter Property="Background" Value="Transparent" />
@@ -650,18 +615,6 @@
            BasedOn="{StaticResource DisplayCoreMetadataTextStyle}">
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreTextPrimaryBrush}" />
         <Setter Property="FontWeight" Value="SemiBold" />
-    </Style>
-    <Style x:Key="DisplayCoreIssuePillStyle" TargetType="Border">
-        <Setter Property="Background" Value="{ThemeResource DisplayCoreWarningSoftBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreWarningBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="7" />
-        <Setter Property="Padding" Value="7,2" />
-    </Style>
-    <Style x:Key="DisplayCoreIssueTextStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource DisplayCoreFontFamily}" />
-        <Setter Property="FontSize" Value="11" />
-        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreWarningTextBrush}" />
     </Style>
     <Style x:Key="DisplayCoreWallpaperTileButtonStyle" TargetType="Button">
         <Setter Property="Background" Value="{ThemeResource DisplayCoreSurfaceBrush}" />
@@ -731,6 +684,32 @@
         <Setter Property="Background" Value="{ThemeResource DisplayCoreAccentBrush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource DisplayCoreAccentBorderBrush}" />
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreSegmentSelectedTextBrush}" />
+    </Style>
+    <!-- Reject shares native action dimensions, but never turns accent-colored on hover. -->
+    <Style x:Key="DisplayCorePairingRejectButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+        <Setter Property="Background" Value="{ThemeResource DisplayCoreDangerBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource DisplayCoreWindowBackgroundBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Root" Background="{TemplateBinding Background}"
+                            CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Root.Opacity" Value=".88" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Root.Opacity" Value=".72" /></VisualState.Setters></VisualState>
+                                <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value=".42" /></VisualState.Setters></VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
     <Style x:Key="DisplayCoreDangerButtonStyle" TargetType="Button" BasedOn="{StaticResource DisplayCoreQuietButtonStyle}">
         <Setter Property="Foreground" Value="{ThemeResource DisplayCoreDangerBrush}" />

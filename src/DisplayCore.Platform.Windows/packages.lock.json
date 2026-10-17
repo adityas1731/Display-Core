@@ -2,6 +2,12 @@
   "version": 1,
   "dependencies": {
     "net8.0-windows10.0.19041": {
+      "Haukcode.Mdns": {
+        "type": "Direct",
+        "requested": "[1.0.21, )",
+        "resolved": "1.0.21",
+        "contentHash": "rXdSM868bKQzlRxC4iS40VgmOLouRNPstV4WyfciGNQ6hKqxbVTNC6FimcIzmh4u1zlaTaz3kFee0BkV04uyiA=="
+      },
       "Microsoft.Extensions.Logging.Abstractions": {
         "type": "Direct",
         "requested": "[8.0.3, )",
@@ -95,6 +101,12 @@
       },
       "displaycore.core": {
         "type": "Project"
+      },
+      "displaycore.remote": {
+        "type": "Project",
+        "dependencies": {
+          "DisplayCore.Application": "[1.0.0-dev, )"
+        }
       }
     }
   }

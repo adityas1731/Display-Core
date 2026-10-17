@@ -171,16 +171,6 @@ public sealed class DisplaySettingsCandidate
         }).ToArray());
     }
 
-    public DisplayLayoutRequest CreateBaselineRequest() =>
-        new(_baseline.BaselineTopology.Select(target => target with
-        {
-            Primary = target.OriginalPrimary,
-            RequestedPosition = target.OriginalPosition,
-            RequestedResolution = target.Resolution,
-            RequestedRefreshRate = target.RefreshRate,
-            RequestedOrientation = target.Orientation
-        }).ToArray());
-
     /// <summary>
     /// Creates a rollback request whose expected state is the provisional configuration that
     /// DisplayCore just applied, while its requested state is the last verified baseline.

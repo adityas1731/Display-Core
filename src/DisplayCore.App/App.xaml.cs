@@ -23,6 +23,8 @@ using DisplayCore.Platform.Windows.Profiles;
 using DisplayCore.Platform.Windows.Diagnostics;
 using DisplayCore.Platform.Windows.Startup;
 using DisplayCore.Platform.Windows.Tray;
+using DisplayCore.Remote;
+using DisplayCore.Platform.Windows.Remote;
 
 namespace DisplayCore.App;
 
@@ -35,6 +37,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     private BackgroundUtilityController? _background;
     private ApplicationLifetimeController? _lifetime;
     private ILogger<App>? _logger;
+    private RemoteControlController? _remote;
 
     public App()
     {
@@ -161,7 +164,9 @@ public partial class App : Microsoft.UI.Xaml.Application
             profileApplier,
             transitions,
             logger: loggerFactory.CreateLogger<DisplayProfileService>(), hotkeyDependencies: hotkeys);
-        var commands = new ProfileCommandService(profiles, loggerFactory.CreateLogger<ProfileCommandService>());
+        var mutations = new DisplayMutationCoordinator();
+        window.ConfigureMutationCoordinator(mutations);
+        var commands = new ProfileCommandService(profiles, loggerFactory.CreateLogger<ProfileCommandService>(), mutations);
         var displayRecovery = new WindowsDisplayRecoveryService(provider, refreshSource,
             loggerFactory.CreateLogger<WindowsDisplayRecoveryService>());
         window.ConfigureDisplayRecovery(displayRecovery);
@@ -217,7 +222,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         window.ReallyClosed += (_, _) => { if (_lifetime is { IsExiting: false }) _lifetime.Exit(); };
         _background = new(profiles, commands, tray, startup, hotkeys, dispatcher, window,
             _lifetime.Exit, loggerFactory.CreateLogger<BackgroundUtilityController>(), startMinimizedPreference,
-            displayRecovery);
+            displayRecovery, mutations);
         window.ProfilesChanged += (_, _) => _ = _background.ProfilesChangedAsync();
         try { await _background.InitializeAsync(); }
         catch (Exception exception)
@@ -227,6 +232,16 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
         window.ConfigureBackground(_background);
         window.ConfigureInterface(aliases, hotkeys, wallpaperImages, diagnosticSettings);
+        var authority = new RemoteAuthority(new JsonRemoteControlStore(JsonRemoteControlStore.DefaultPath),
+            logger: loggerFactory.CreateLogger<RemoteAuthority>());
+        var remoteProfiles = new RemoteProfileFacade(profiles, commands, wallpaperProvider,
+            () => dispatcher.TryEnqueue(window.RefreshDisplays), () => _background?.IsRunning == true);
+        _remote = new(authority, new RemoteServer(authority, remoteProfiles, loggerFactory.CreateLogger<RemoteServer>(),
+                accentColor: WindowsRemoteAppearance.GetAccentColor),
+            new WindowsRemoteNetworkCatalog(loggerFactory.CreateLogger<WindowsRemoteNetworkCatalog>()),
+            loggerFactory.CreateLogger<RemoteControlController>(), new WindowsRemoteDiscovery());
+        window.ConfigureRemoteControl(_remote);
+        await _remote.InitializeAsync();
         _lifetime.Start(StartupLaunchDecision.ShouldStartInBackground(
             launchedForWindowsStartup, _background.StartMinimized, trayAvailable));
     }
@@ -261,6 +276,13 @@ public partial class App : Microsoft.UI.Xaml.Application
     private void ShutdownServices()
     {
         _logger?.LogInformation("DisplayCore background services are shutting down.");
+        try
+        {
+            // Shutdown is synchronous in the existing lifetime controller. Drain Kestrel off the UI context.
+            if (_remote is { } remote) Task.Run(async () => await remote.DisposeAsync()).GetAwaiter().GetResult();
+        }
+        catch (Exception exception) { _logger?.LogError(exception, "Remote service cleanup failed during exit."); }
+        _remote = null;
         try { _background?.Dispose(); }
         catch (Exception exception) { _logger?.LogError(exception, "Background service cleanup failed during exit."); }
         finally

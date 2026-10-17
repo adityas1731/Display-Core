@@ -220,20 +220,6 @@ public sealed class InterfaceWorkflowTests
     }
 
     [TestMethod]
-    public void Transient_warning_banner_remains_readable_then_fades_by_ten_seconds()
-    {
-        Assert.AreEqual(TimeSpan.FromSeconds(9), TransientBannerPresentation.FullyVisibleDuration);
-        Assert.AreEqual(TimeSpan.FromSeconds(1), TransientBannerPresentation.FadeOutDuration);
-        Assert.AreEqual(TimeSpan.FromSeconds(10), TransientBannerPresentation.TotalDuration);
-        Assert.AreEqual(
-            TransientBannerPresentation.Signature("Profile unavailable", "Display missing", 2),
-            TransientBannerPresentation.Signature("Profile unavailable", "Display missing", 2));
-        Assert.AreNotEqual(
-            TransientBannerPresentation.Signature("Profile unavailable", "Display missing", 2),
-            TransientBannerPresentation.Signature("Profile unavailable", "Another display", 2));
-    }
-
-    [TestMethod]
     public void Shared_motion_policy_is_restrained_and_monotonic()
     {
         Assert.AreEqual(TimeSpan.FromMilliseconds(260), MotionPresentation.EnterDuration);

@@ -8,6 +8,7 @@ DisplayCore is a Windows monitor and wallpaper management project under developm
 - `DisplayCore.Core` — platform-independent domain code
 - `DisplayCore.Application` — application workflows
 - `DisplayCore.Platform.Windows` — Windows-specific integrations
+- `DisplayCore.Remote` — authenticated, profile-only HTTP control on a selected Private LAN, with stable local discovery
 - `DisplayCore.Core.Tests` — unit tests for the Core project
 - `DisplayCore.Platform.Windows.Tests` — hardware-independent native mapping and discovery-service tests
 
@@ -29,3 +30,4 @@ See [display profile notes](docs/display-profiles.md) for profile capture, persi
 See [diagnostic logging notes](docs/diagnostic-logging.md) for local log location, retention, levels, and recorded metadata.
 See [background utility notes](docs/background-utility.md) for notification-area operation, Start with Windows, single-instance behavior, and global profile hotkeys.
 See [display interface notes](docs/display-interface.md) for topology visualization, selection, profile previews, and the current editing boundaries.
+See [Step 6 cleanup inventory](docs/Repository-Cleanup-Step-6.md) for the current Slide to connect flow, preserved compatibility and verified cleanup. Earlier implementation/acceptance documents are historical evidence, not current UI specifications.
