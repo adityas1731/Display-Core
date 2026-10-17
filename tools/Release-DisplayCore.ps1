@@ -210,10 +210,12 @@ try {
 
     $currentStage = 'Package hygiene'
     Write-Stage 8 'Package hygiene'
+    . (Join-Path $PSScriptRoot 'DisplayCore-PackageHygiene.ps1')
     $publishFiles = @(Get-ChildItem -LiteralPath $publishDirectory -Recurse -File)
     $forbidden = @($publishFiles | Where-Object {
         $_.Extension -in '.pdb','.pfx','.p12','.pem','.key','.snk','.cer','.crt','.cs','.csproj','.ps1','.log','.tmp' -or
-        $_.Name -like '.env*' -or $_.Name -match '(?i)(credential|secret)' -or
+        $_.Name -like '.env*' -or ($_.Name -match '(?i)(credential|secret)' -and
+            -not (Test-DisplayCoreTrustedFrameworkAssembly -File $_ -PublishDirectory $publishDirectory)) -or
         $_.Name -match '(?i)\.Tests?\.dll$' -or $_.FullName -match '[\\/](\.git|obj|tests|TestResults|Debug)[\\/]'
     })
     if ($forbidden.Count) { throw ('Package hygiene rejected: ' + ($forbidden.FullName -join ', ')) }

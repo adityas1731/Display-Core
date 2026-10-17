@@ -31,6 +31,8 @@ Installer acceptance must use the actual RC4.5 package and preserve existing pro
 
 Unsigned distribution must be disclosed unless a trusted signing identity is actually configured and verified. Windows security prompts and permission decisions remain user-controlled.
 
+The first packaging attempt rejected the standard ASP.NET `Microsoft.Extensions.Configuration.UserSecrets.dll` by filename. The hygiene guard now permits only that exact root-level assembly when its assembly identity, Microsoft public-key token and valid Microsoft .NET Authenticode signature all match. Arbitrary secret/credential filenames, renamed files, tampered/unsigned lookalikes and nested copies remain rejected. `tools/Test-PackageHygiene.ps1` exercises the narrow exception. Failed staging artifacts are retained; no existing release output is overwritten.
+
 Only after packaged-build acceptance may an annotated v1.0.0-rc4.5 tag be created and pushed to the exact packaged release commit. Before that gate passes, a pushed source commit and generated installer are not a published, accepted RC. Automated packaging reports distinguish file/build validation from the separate physical acceptance record.
 
 ## Reproduction
