@@ -7,6 +7,8 @@ let pairingSubmitting=false;
 let pairingRetryAt=0, pairingCooldownTimer;
 let updatingAccent=false;
 let pairingGeneration=0;
+// Unknown means the saved HttpOnly session has not been checked, not that it is unpaired.
+let sessionState='unknown',connecting=false,recoveryNotBefore=0;
 // Appearance preference is local to this browser; it never changes server settings.
 const systemTheme=window.matchMedia('(prefers-color-scheme: dark)');
 function renderTheme(){
@@ -44,7 +46,7 @@ loadPairingQr();
 window.addEventListener('hashchange',loadPairingQr);
 function usePairingCode(){pairingGeneration++;clearPairingInteraction();el('code-field').hidden=false;}
 function clearPairingInteraction(){
-  TouchEcho.cancel();el('touch-echo').hidden=true;
+  window.TouchEcho?.cancel();el('touch-echo').hidden=true;
   el('pair-form').hidden=false;el('pair-help').hidden=false;el('approval-hint').hidden=false;
 }
 function updatePairButton(){el('pair-button').disabled=pairingSubmitting||Date.now()<pairingRetryAt;}
@@ -59,9 +61,9 @@ function applyAccent(color){
   style.setProperty('--active','rgba('+rgb.join(',')+',0.14)');
 }
 async function refreshAccent(){
-  if(updatingAccent||refreshing||pairingSubmitting)return;
+  if(updatingAccent||refreshing||connecting||pairingSubmitting)return;
   updatingAccent=true;
-  try{const info=await request('public/info');applyAccent(info.accentColor);}
+  try{await serverInfo();}
   catch{/* Appearance failure must not clear pairing input or replace action feedback. */}
   finally{updatingAccent=false;}
 }
@@ -69,7 +71,7 @@ async function request(path,options={}){
   let response,data;
   const controller=new AbortController();
   if(path==='state'||path==='me')readAbort=controller;
-  const timeout=setTimeout(()=>controller.abort(),path.endsWith('/apply')?60000:5000);
+  const timeout=setTimeout(()=>controller.abort(),path.endsWith('/apply')?60000:options.method==='POST'?5000:3000);
   try{
     response=await fetch('/api/v1/'+path,{credentials:'same-origin',cache:'no-store',...options,signal:controller.signal});
     try{data=await response.json();}catch(error){if(controller.signal.aborted)throw error;throw failure('response','DisplayCore returned an unreadable response. Refresh and try again.');}
@@ -88,14 +90,15 @@ async function request(path,options={}){
   return data;
 }
 function failure(kind,message){const error=new Error(message);error.kind=kind;return error;}
-function schedulePoll(){clearTimeout(pollTimer);if(document.hidden)return;pollTimer=setTimeout(()=>{refreshVisible();if(!refreshing)schedulePoll();},retryDelay);}
+function schedulePoll(){clearTimeout(pollTimer);if(document.hidden)return;pollTimer=setTimeout(()=>{refreshVisible();if(!refreshing&&!connecting)schedulePoll();},Math.max(retryDelay,recoveryNotBefore-Date.now()));}
 function readFailure(error){
-  if(error.kind==='auth'||!csrf){showPairing();}
-  else if(error.kind==='network'){
+  if(error.kind==='auth'){showPairing();recoveryNotBefore=0;}
+  else if(error.kind==='network'||!csrf){
     const wasConnected=connected;
     status('Connection lost · Reconnecting…',false);lock(false);
     el('retry').hidden=false;
-    retryDelay=wasConnected?1500:Math.min(retryDelay*2,15000);
+    retryDelay=error.kind==='busy'?error.retryMs:wasConnected?1000:Math.min(retryDelay*2,2000);
+    if(!csrf&&error.kind==='busy')recoveryNotBefore=Math.max(recoveryNotBefore,Date.now()+error.retryMs);
   }else{
     // An HTTP response proves the listener is reachable. Preserve cards and authentication.
     status('● Connected',true);lock(false);retryDelay=error.kind==='busy'?error.retryMs:3000;
@@ -107,7 +110,7 @@ async function awaitApproval(data,generation){
   return TouchEcho.pair(data,{request,isCurrent:()=>generation===pairingGeneration});
 }
 function status(text,ok){el('connection').textContent=text.replace(/^● /,'');connected=ok;el('connection-card').classList.toggle('connected',ok);}
-function showPairing(){clearPairingInteraction();el('pairing').hidden=false;el('control').hidden=true;el('retry').hidden=false;el('logout').hidden=true;status('Not paired',false);}
+function showPairing(){sessionState='unpaired';clearPairingInteraction();el('pairing').hidden=false;el('control').hidden=true;el('retry').hidden=false;el('logout').hidden=true;status('Not paired',false);}
 function lock(value){pending=value;document.querySelectorAll('#profiles button,#refresh,#logout').forEach(b=>b.disabled=value||!connected);}
 async function refresh(){
   if(pending)return;
@@ -119,12 +122,12 @@ async function refresh(){
       const me=await request('me');
       const remembered=rememberedServer();
       if(remembered&&remembered!==me.serverId){csrf='';throw failure('auth','This is a different DisplayCore installation. Pair explicitly on the PC.');}
-      csrf=me.csrfToken;serverId=me.serverId;
+      csrf=me.csrfToken;serverId=me.serverId;sessionState='paired';
     }
     const state=await request('state');
     if(version!==refreshVersion||pending)return; // A pre-Apply poll cannot overwrite the final transaction.
     if(state.serverId!==serverId){csrf='';throw failure('auth','This is a different DisplayCore installation. Pair explicitly on the PC.');}
-    applyAccent(state.accentColor);status('● Connected',true);retryDelay=1500;
+    applyAccent(state.accentColor);status('● Connected',true);retryDelay=1500;recoveryNotBefore=0;
     if(transientFeedback){el('feedback').textContent='';transientFeedback=false;}
     el('pairing').hidden=true;el('control').hidden=false;el('retry').hidden=true;el('logout').hidden=false;el('current').textContent=state.currentProfile;
     el('profiles').replaceChildren();
@@ -157,6 +160,7 @@ el('pair-form').addEventListener('submit',async event=>{
   const name=el('name').value.trim(),code=el('code').value.replace(/\s/g,'');
   if(!name||name.length>60||/[\u0000-\u001f\u007f-\u009f]/.test(name)){el('feedback').textContent='Enter a device name.';return;}
   if(!/^[0-9]{6}$/.test(code)){el('feedback').textContent='Enter the six-digit code from your PC.';return;}
+  if(!window.TouchEcho){el('feedback').textContent='Pairing controls could not load. Reload this page.';return;}
   const generation=pairingGeneration;
   pairingSubmitting=true;updatePairButton();el('feedback').textContent='Pairing…';
   try{const admission=await request('pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,name})});
@@ -176,8 +180,19 @@ el('logout').addEventListener('click',async()=>{
   if(pending||refreshing||!connected)return;lock(true);
   try{await request('logout',{method:'POST',headers:{'X-DisplayCore-CSRF':csrf}});csrf='';showPairing();el('feedback').textContent='This browser is unpaired.';}catch(error){el('feedback').textContent=error.message;}finally{lock(false);}
 });
-async function connect(){if(pairingSubmitting)return;el('retry').disabled=true;try{const [info]=await Promise.all([request('public/info'),refresh()]);applyAccent(info.accentColor);el('server').textContent='Connected to '+info.name;}catch(error){readFailure(error);}finally{el('retry').disabled=false;schedulePoll();}}
+async function serverInfo(){const info=await request('public/info');applyAccent(info.accentColor);el('server').textContent='Connected to '+info.name;}
+async function connect(){
+  if(pairingSubmitting||pending||connecting||Date.now()<recoveryNotBefore)return;
+  connecting=true;el('retry').disabled=true;
+  try{
+    // Wait for both reads to settle before permitting another attempt. Appearance failure
+    // must not overturn a successful authenticated handshake or replay a mutation.
+    const [info]=await Promise.allSettled([serverInfo(),refresh()]);
+    if(info.status==='rejected'&&!connected)readFailure(info.reason);
+  }finally{connecting=false;el('retry').disabled=false;schedulePoll();}
+}
 el('retry').addEventListener('click',connect);
+document.documentElement.dataset.ready='true';el('startup-error').hidden=true;
 connect();
-function refreshVisible(){if(!document.hidden&&!pending&&!pairingSubmitting){if(csrf)refresh();else refreshAccent();}}
+function refreshVisible(){if(!document.hidden&&!pending&&!pairingSubmitting&&!connecting){if(csrf)refresh();else if(sessionState==='unknown')connect();else refreshAccent();}}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){retryDelay=1500;refreshVisible();schedulePoll();}else clearTimeout(pollTimer);});

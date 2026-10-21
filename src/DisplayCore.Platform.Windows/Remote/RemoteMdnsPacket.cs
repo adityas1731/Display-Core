@@ -10,28 +10,35 @@ internal static class RemoteMdnsPacket
     internal static byte[] Probe(string hostname, IPAddress address)
     {
         var message = new DnsMessage();
-        message.Questions.Add(new(hostname, (DnsRecordType)255, DnsClass.IN_Unicast));
+        // Shared-port queriers cannot rely on receiving unicast conflict replies:
+        // an earlier socket may consume them. QM keeps probe defense visible to
+        // every responder (RFC 6762 section 15.1).
+        message.Questions.Add(new(hostname, (DnsRecordType)255, DnsClass.IN));
         message.Authorities.Add(new(hostname, DnsRecordType.A, DnsClass.IN, 120, DnsEncoder.BuildA(address)));
         return DnsEncoder.Encode(message);
     }
     internal static byte[] Answer(string hostname, IPAddress address, uint ttl = 120, ushort id = 0, DnsQuestion? legacy = null)
         => BuildAnswer(hostname, address, ttl, id, legacy, explicitNegative: false);
 
-    // Every address-query reply answers both A and the absence of AAAA, including coalesced/rate-limited queries.
-    internal static byte[] AddressReply(string hostname, IPAddress address, uint ttl = 120, ushort id = 0, DnsQuestion? legacy = null)
-        => BuildAnswer(hostname, address, ttl, id, legacy, explicitNegative: true);
+    // Publish A and explicit absence of other types; valid known answers may suppress cached records.
+    internal static byte[] AddressReply(string hostname, IPAddress address, uint ttl = 120, ushort id = 0, DnsQuestion? legacy = null,
+        bool includeAddress = true, bool includeNegative = true)
+        => BuildAnswer(hostname, address, ttl, id, legacy, explicitNegative: true, includeAddress, includeNegative);
 
-    private static byte[] BuildAnswer(string hostname, IPAddress address, uint ttl, ushort id, DnsQuestion? legacy, bool explicitNegative)
+    private static byte[] BuildAnswer(string hostname, IPAddress address, uint ttl, ushort id, DnsQuestion? legacy, bool explicitNegative,
+        bool includeAddress = true, bool includeNegative = true)
     {
         var message = new DnsMessage { Id = id, IsResponse = true, IsAuthoritative = true };
         var cls = legacy is null ? DnsClass.IN_Unicast : DnsClass.IN;
         if (legacy is not null) message.Questions.Add(legacy with { Class = DnsClass.IN });
-        message.Answers.Add(new(hostname, DnsRecordType.A, cls, ttl, DnsEncoder.BuildA(address)));
+        if (includeAddress) message.Answers.Add(new(hostname, DnsRecordType.A, cls, ttl, DnsEncoder.BuildA(address)));
         // Negative AAAA answer: own only A. NSEC next-name then bitmap window 0, length 1, A bit.
-        (explicitNegative ? message.Answers : message.Additionals).Add(new(hostname, DnsRecordType.NSEC, cls, ttl,
-            [.. DnsEncoder.BuildPtr(hostname), 0, 1, 0x40]));
+        if (includeNegative) (explicitNegative ? message.Answers : message.Additionals).Add(new(hostname, DnsRecordType.NSEC, cls, ttl,
+            NegativeData(hostname)));
         return DnsEncoder.Encode(message);
     }
+
+    internal static byte[] NegativeData(string hostname) => [.. DnsEncoder.BuildPtr(hostname), 0, 1, 0x40];
 
     internal static bool Conflicts(DnsMessage message, string hostname, IPAddress address) =>
         (message.IsResponse ? message.Answers.Concat(message.Additionals) : message.Authorities)
@@ -43,7 +50,8 @@ internal static class RemoteMdnsPacket
     {
         message = null;
         // Bound untrusted DNS framing before the library parser: counts, names, compression and RDATA.
-        if (packet.Length is < 12 or > 4096 || (Read16(packet, 2) & 0x7a0f) != 0) return false;
+        if (packet.Length is < 12 or > 4096 || (Read16(packet, 2) & 0x780f) != 0
+            || (Read16(packet, 2) & 0x8200) == 0x8200) return false;
         var counts = Enumerable.Range(0, 4).Select(i => (int)Read16(packet, 4 + 2 * i)).ToArray();
         if (counts.Sum() > 64) return false;
         var position = 12;

@@ -42,7 +42,8 @@ public sealed partial class RemoteControlTests
         receiver.Client.Bind(new IPEndPoint(ipv6 ? IPAddress.IPv6Any : IPAddress.Any, 5353));
         if (ipv6) receiver.JoinMulticastGroup(index, group);
         else receiver.JoinMulticastGroup(group, network.Address);
-        var discovery = new WindowsRemoteDiscovery();
+        // Exercise the managed implementation with Bonjour explicitly absent.
+        var discovery = new WindowsRemoteDiscovery((_, _, _, _) => Task.FromResult<BonjourRemoteRegistration?>(null));
         try
         {
             Assert.AreEqual(RemoteDiscoveryOutcome.Announced, (await discovery.AnnounceAsync(network, hostname, 48729)).Outcome);
@@ -70,12 +71,12 @@ public sealed partial class RemoteControlTests
     }
 
     [DataTestMethod]
-    [DataRow(false, false, 0L, false)]
-    [DataRow(false, false, 29_999L, false)]
-    [DataRow(false, false, 30_000L, true)]
-    [DataRow(false, true, 0L, true)]
-    [DataRow(true, true, 300_000L, false)]
-    public void Discovery_reply_routing_refreshes_cold_caches_and_honors_every_matching_question(bool legacy, bool qm, long age, bool multicast)
+    [DataRow(false, false, 0L, false, false)]
+    [DataRow(false, false, 29_999L, false, false)]
+    [DataRow(false, false, 30_000L, false, true)]
+    [DataRow(false, true, 0L, true, false)]
+    [DataRow(true, true, 300_000L, false, false)]
+    public void Discovery_reply_routing_refreshes_cold_caches_and_honors_every_matching_question(bool legacy, bool qm, long age, bool multicast, bool refresh)
     {
         const string hostname = "displaycore-12345678.local";
         var peer = new IPEndPoint(IPAddress.Parse("192.168.50.20"), legacy ? 49152 : 5353);
@@ -85,6 +86,7 @@ public sealed partial class RemoteControlTests
         query.Questions.Add(new(hostname, (DnsRecordType)28, qm ? DnsClass.IN : DnsClass.IN_Unicast));
         var reply = RemoteMdnsReplies.Plan(query, hostname, Lan().Address, peer, group, age);
         Assert.IsNotNull(reply); Assert.AreEqual(multicast ? group : peer, reply.Destination);
+        Assert.AreEqual(refresh ? group : null, reply.CacheRefresh);
         Assert.IsTrue(RemoteMdnsPacket.TryRead(reply.Packet, out var message));
         Assert.AreEqual(legacy ? (ushort)42 : (ushort)0, message!.Id);
         Assert.AreEqual(2, message.Answers.Count);
@@ -171,7 +173,8 @@ public sealed partial class RemoteControlTests
         Assert.IsNotNull(local6, "This opt-in dual-transport acceptance requires selected-interface link-local IPv6.");
         var index6 = adapter.GetIPProperties().GetIPv6Properties().Index;
         var hostname = RemoteHostname.For(Guid.NewGuid()); // No production identity, credential or cookie.
-        var discovery = new WindowsRemoteDiscovery();
+        // Managed transport semantics; native wire behavior has separate coverage.
+        var discovery = new WindowsRemoteDiscovery((_, _, _, _) => Task.FromResult<BonjourRemoteRegistration?>(null));
         try
         {
             var result = await discovery.AnnounceAsync(network, hostname, 48729);
@@ -203,7 +206,7 @@ public sealed partial class RemoteControlTests
                     await clients[i].SendAsync(DnsEncoder.Encode(Query(hostname, DnsRecordType.A, (ushort)(100 + i))), group4);
                 }
                 var replies = await Task.WhenAll(clients.Select(c => c.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(2))));
-                for (var i = 0; i < replies.Length; i++) CheckReply(replies[i], (ushort)(100 + i), network.Address);
+                for (var i = 0; i < replies.Length; i++) CheckReply(replies[i], (ushort)(100 + i), network.Address, requireNegative: false);
                 TestContext.WriteLine("All three simultaneous unicast lookup clients replied without retransmission.");
             }
             finally { foreach (var client in clients) client.Dispose(); }
@@ -214,13 +217,16 @@ public sealed partial class RemoteControlTests
         {
             var query = new DnsMessage { Id = id }; query.Questions.Add(new(hostname, type, DnsClass.IN)); return query;
         }
-        static void CheckReply(UdpReceiveResult reply, ushort id, IPAddress expected)
+        static void CheckReply(UdpReceiveResult reply, ushort id, IPAddress expected, bool requireNegative = true)
         {
             Assert.IsTrue(RemoteMdnsPacket.TryRead(reply.Buffer, out var response));
             Assert.AreEqual(id, response!.Id); Assert.AreEqual(5353, reply.RemoteEndPoint.Port);
             Assert.AreEqual(expected, DnsParser.ParseA(response.Answers.Single(r => r.Type == DnsRecordType.A).Data));
-            Assert.AreEqual(1, response.Answers.Count(r => r.Type == DnsRecordType.NSEC));
-            Assert.IsFalse(response.Answers.Any(r => (ushort)r.Type == 28), "IPv6 discovery must still advertise only the validated IPv4 HTTP endpoint.");
+            // Bonjour may answer an IPv4 A question without an unsolicited NSEC.
+            // Its independently queried HTTPS negative response is verified by the
+            // coexistence smoke; don't reject a valid native A reply for its layout.
+            if (requireNegative) Assert.AreEqual(1, response.Answers.Count(r => r.Type == DnsRecordType.NSEC));
+            Assert.IsFalse(response.Answers.Concat(response.Additionals).Any(r => (ushort)r.Type == 28), "IPv6 discovery must still advertise only the validated IPv4 HTTP endpoint.");
         }
     }
 }

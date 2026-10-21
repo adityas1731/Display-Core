@@ -13,6 +13,26 @@ namespace DisplayCore.Platform.Windows.Tests;
 public sealed partial class RemoteControlTests
 {
     [TestMethod]
+    public async Task Numeric_dhcp_rebind_preserves_server_trust_but_does_not_fake_cross_IP_cookie_migration()
+    {
+        var f = await Fixture.Create(); var paired = await f.Pair();
+        var networks = new Networks { Items = [Lan()] };
+        await using var controller = new RemoteControlController(f.Authority, new Listener(), networks, discovery: new Discovery());
+        await controller.InitializeAsync();
+        var oldOrigin = new Uri(controller.FallbackAddress!);
+        var cookies = new CookieContainer();
+        cookies.Add(oldOrigin, new Cookie(RemoteServer.CookieName, paired.Cookie, "/api/v1"));
+        Assert.AreNotEqual("", cookies.GetCookieHeader(new Uri(oldOrigin, "/api/v1/state")));
+        networks.Items = [Lan("192.168.50.57")]; await controller.ReconcileAsync();
+        var currentOrigin = new Uri(controller.FallbackAddress!);
+        Assert.AreNotEqual(oldOrigin.Host, currentOrigin.Host);
+        Assert.AreEqual("", cookies.GetCookieHeader(new Uri(currentOrigin, "/api/v1/state")),
+            "A changing numeric browser origin must not be represented as automatically reauthenticated.");
+        Assert.IsNotNull(await f.Authority.AuthenticateAsync(paired.Cookie));
+        Assert.AreEqual(1, f.Authority.Preferences.Devices.Count);
+    }
+
+    [TestMethod]
     public async Task Discovery_hostname_is_deterministic_and_survives_persistence_restart_and_ip_change()
     {
         var f = await Fixture.Create();
@@ -36,16 +56,20 @@ public sealed partial class RemoteControlTests
         await using var controller = new RemoteControlController(f.Authority, listener, networks, log, discovery);
         await controller.InitializeAsync();
         var address = controller.Address; var hostname = controller.Hostname;
+        var optionalAddress = controller.LocalHostnameAddress;
         var pairing = await controller.StartPairingAsync();
         var pairingUrl = controller.PairingUrl(pairing);
         Assert.AreEqual($"http://{hostname}:48721", address);
+        Assert.AreEqual($"http://{hostname}:48721", optionalAddress);
         Assert.AreEqual("http://192.168.50.10:48721", controller.FallbackAddress);
         Assert.IsTrue(controller.HostnameAdvertised);
         Assert.AreEqual(Lan(), discovery.Current!.Network);
         networks.Items = [Lan("192.168.50.57")]; await controller.ReconcileAsync();
         Assert.AreEqual(address, controller.Address);
+        Assert.AreEqual($"http://{hostname}:48721", controller.Address);
         Assert.AreEqual(pairingUrl, controller.PairingUrl(pairing));
         Assert.AreEqual(hostname, new Uri(controller.PairingUrl(pairing)).Host);
+        Assert.AreEqual(optionalAddress, controller.LocalHostnameAddress);
         Assert.AreEqual(hostname, controller.Hostname);
         Assert.AreEqual("192.168.50.57", listener.Last!.Address.ToString());
         Assert.AreEqual("192.168.50.57", discovery.Current!.Network.Address.ToString());
@@ -135,7 +159,7 @@ public sealed partial class RemoteControlTests
     }
 
     [TestMethod]
-    public async Task Discovery_qr_copy_open_share_stable_hostname_origin_without_secret()
+    public async Task Discovery_qr_copy_open_use_stable_hostname_when_advertised()
     {
         var f = await Fixture.Create(); var discovery = new Discovery();
         await using var controller = new RemoteControlController(f.Authority, new Listener(), new Networks { Items = [Lan()] }, discovery: discovery);
@@ -144,17 +168,18 @@ public sealed partial class RemoteControlTests
         var url = new Uri(controller.PairingUrl(pairing));
         Assert.AreEqual(controller.Hostname, url.Host); Assert.AreEqual("http", url.Scheme); Assert.AreEqual(48721, url.Port);
         Assert.AreEqual(controller.Address + "/pair", url.AbsoluteUri);
-        Assert.IsFalse(url.AbsoluteUri.Contains("192.168.50.10"));
+        Assert.IsTrue(url.Host.EndsWith(".local", StringComparison.Ordinal));
         Assert.AreEqual("/pair", url.AbsolutePath);
         Assert.AreEqual("", url.Fragment); Assert.AreEqual("", url.Query);
         Assert.IsFalse(url.ToString().Contains(pairing.Token)); Assert.IsFalse(url.ToString().Contains(pairing.Code));
         Assert.AreEqual(controller.Hostname, new Uri(controller.Address!).Host);
+        Assert.AreEqual(controller.Hostname, new Uri(controller.LocalHostnameAddress!).Host);
         Assert.AreEqual("192.168.50.10", new Uri(controller.FallbackAddress!).Host);
     }
 
     [DataTestMethod]
     [DataRow(false)][DataRow(true)]
-    public async Task Discovery_qr_uses_numeric_fallback_only_when_hostname_advertisement_fails(bool throws)
+    public async Task Discovery_qr_uses_numeric_fallback_until_hostname_recovers(bool throws)
     {
         var f = await Fixture.Create();
         var discovery = new Discovery { Fails = !throws, Throws = throws };
@@ -170,6 +195,7 @@ public sealed partial class RemoteControlTests
         var fresh = await controller.StartPairingAsync();
         Assert.IsTrue(controller.HostnameAdvertised);
         Assert.AreEqual(controller.Hostname, new Uri(controller.PairingUrl(fresh)).Host);
+        Assert.AreEqual(controller.Hostname, new Uri(controller.LocalHostnameAddress!).Host);
     }
 
     [TestMethod]
@@ -461,6 +487,12 @@ public sealed partial class RemoteControlTests
     private sealed record Announcement(RemoteLanInterface Network, string Hostname, int Port);
     private sealed class Discovery : IRemoteDiscovery
     {
+        public long NetworkGeneration { get; set; }
+        public RemoteDiscoveryHealth Health { get; set; } = RemoteDiscoveryHealth.Unknown;
+        public int HealthChecks;
+        public bool HealthThrows;
+        public Task<RemoteDiscoveryHealth> CheckHealthAsync(CancellationToken cancellationToken = default)
+        { HealthChecks++; if (HealthThrows) throw new InvalidOperationException("fixture"); return Task.FromResult(Health); }
         public RemoteDiscoveryOutcome? Failure { get; set; }
         public List<Announcement> Attempts = []; public Announcement? Current;
         public int Conflicts; public bool Fails, Throws; public Action? BeforeResult;

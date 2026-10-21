@@ -6,6 +6,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { chromium } = require('playwright');
 const assets = path.resolve(__dirname, '../src/DisplayCore.Remote/Web');
+const web=require('./RemoteWebFixture.cjs')(assets);
 const sizes = [[320,568], [375,667], [390,844], [430,932]];
 const profileName = '<img src=x onerror=alert(1)> A very long saved profile name that must wrap safely on a small phone';
 let paired = false, current = 'one', applyCalls = 0, failure = false;
@@ -25,7 +26,7 @@ const profiles = () => [
   {id:'two',name:profileName,displayCount:1,current:current==='two'}
 ];
 const server = http.createServer(async (req,res) => {
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws://"+req.headers.host+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy',web.csp(req.headers.host));
   const json = (status,body) => {res.writeHead(status, {'Content-Type':'application/json'});res.end(JSON.stringify(body));};
   const url = new URL(req.url,'http://localhost');
   if(url.pathname==='/api/v1/public/info')return json(200,{name:'TEST PC',serverId:'test-server',accentColor});
@@ -55,7 +56,7 @@ const server = http.createServer(async (req,res) => {
   const file=url.pathname==='/'||url.pathname==='/pair'?'index.html':url.pathname.slice(1);
   if(!['index.html','app.css','app.js','touch-echo.js'].includes(file))return json(404,{error:'not_found'});
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');
-  res.end(fs.readFileSync(path.join(assets,file)));
+  res.end(web.get(file));
 });
 
 (async()=>{

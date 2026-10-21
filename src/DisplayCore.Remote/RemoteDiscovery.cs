@@ -2,11 +2,16 @@ namespace DisplayCore.Remote;
 
 public enum RemoteDiscoveryOutcome { Announced, Conflict, Unavailable }
 public sealed record RemoteDiscoveryResult(RemoteDiscoveryOutcome Outcome, string? Reason = null);
+public enum RemoteDiscoveryHealth { Unknown, Responding, NoResponse, OtherResponderPresent }
 
 /// <summary>Discovery never selects an interface, binds HTTP, or grants permissions.</summary>
 public interface IRemoteDiscovery
 {
     RemoteDiscoveryOutcome? Failure => null;
+    // A debounced selected-network/resume epoch, independent of an unchanged IPv4 address.
+    long NetworkGeneration => 0;
+    Task<RemoteDiscoveryHealth> CheckHealthAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(RemoteDiscoveryHealth.Unknown);
     Task<RemoteDiscoveryResult> AnnounceAsync(RemoteLanInterface network, string hostname, int port,
         CancellationToken cancellationToken = default);
     Task WithdrawAsync(CancellationToken cancellationToken = default);

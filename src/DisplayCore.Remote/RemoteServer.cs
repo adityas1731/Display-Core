@@ -1,5 +1,5 @@
 using System.Net;
-using System.Reflection;
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
@@ -17,6 +17,7 @@ public interface IRemoteListener
 {
     bool Running { get; }
     string? Address { get; }
+    IReadOnlyList<RemoteRequestObservation> RecentRequests => [];
     void ConfigureHostname(string? hostname) { }
     void DenyNewRequests();
     Task StartAsync(RemoteLanInterface network, int port, CancellationToken ct = default);
@@ -33,6 +34,8 @@ public sealed partial class RemoteServer(RemoteAuthority authority, IRemoteProfi
     private readonly ILogger _logger = FailureIsolatedLogger.Wrap(logger);
     private readonly RemoteRateLimits _limits = new(time);
     private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly RemoteConnectionDiagnostics _requests = new(time);
+    public IReadOnlyList<RemoteRequestObservation> RecentRequests => _requests.Recent;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private WebApplication? _app;
     private CancellationTokenSource? _lifetime;
@@ -42,7 +45,12 @@ public sealed partial class RemoteServer(RemoteAuthority authority, IRemoteProfi
     private RemoteLanInterface? _network;
     private string? _origin;
     private string? _hostname;
-    public bool Running => _accepting && Volatile.Read(ref _activeGeneration) == Volatile.Read(ref _generation);
+    private CancellationToken _hostStopping;
+    public bool Running => _accepting && Volatile.Read(ref _activeGeneration) == Volatile.Read(ref _generation)
+        // Kestrel's host can stop independently of a desktop Configure/Stop call.
+        // A stale admission flag must not suppress the controller's recovery path.
+        // Keep the token rather than reading services on a concurrently disposed app.
+        && !_hostStopping.IsCancellationRequested;
     public string? Address => Running ? _origin : null;
     public void ConfigureHostname(string? hostname)
     {
@@ -90,7 +98,9 @@ public sealed partial class RemoteServer(RemoteAuthority authority, IRemoteProfi
                 options.Limits.MaxConcurrentConnections = 32;
                 options.Limits.MaxRequestHeadersTotalSize = 8192;
                 options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(5);
-                options.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(15);
+                // Safari can reuse HTTP/1 connections for ~29 seconds idle. Close later, not inside that window.
+                // This is idle reuse only: retain the separate short header timeout and all resource caps.
+                options.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(60);
                 options.Listen(network.Address, port, listen =>
                 {
                     listen.Protocols = HttpProtocols.Http1;
@@ -105,6 +115,8 @@ public sealed partial class RemoteServer(RemoteAuthority authority, IRemoteProfi
             try { await app.StartAsync(ct); }
             catch { await app.DisposeAsync(); _lifetime.Dispose(); _lifetime = null; throw; }
             _app = app;
+            _hostStopping = app.Lifetime.ApplicationStopping;
+            _requests.Reset();
             Volatile.Write(ref _activeGeneration, generation); _accepting = true;
             _logger.LogInformation("REMOTE server_started address={Address} interface={InterfaceId}", _origin, network.Id);
             _logger.LogInformation("REMOTE bind_succeeded address={Address} port={Port}", network.Address, port);
@@ -144,8 +156,11 @@ public sealed partial class RemoteServer(RemoteAuthority authority, IRemoteProfi
     // The same handler is exercised with synthetic HttpContexts in security tests, without opening a LAN port.
     public async Task HandleAsync(HttpContext context)
     {
+        var started = Stopwatch.GetTimestamp();
+        var generation = Volatile.Read(ref _generation);
+        var observe = false;
         var headers = context.Response.Headers;
-        headers.ContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+        headers.ContentSecurityPolicy = RemoteWebAssets.ContentSecurityPolicy;
         headers.XContentTypeOptions = "nosniff";
         headers["Referrer-Policy"] = "no-referrer";
         headers.CacheControl = "no-store";
@@ -159,6 +174,8 @@ public sealed partial class RemoteServer(RemoteAuthority authority, IRemoteProfi
                 || !(string.Equals(requestOrigin, _origin, StringComparison.Ordinal)
                     || string.Equals(requestOrigin, stableOrigin, StringComparison.OrdinalIgnoreCase))
                 || context.Request.Scheme != "http") { await Error(context, 403, "network_denied"); return; }
+            observe = !IPAddress.IsLoopback(context.Connection.RemoteIpAddress!)
+                && !context.Connection.RemoteIpAddress!.Equals(_network.Address);
             // Explicitly permit only this validated origin's socket; avoid relying
             // on browser-specific 'self' matching between http: and ws: schemes.
             headers.ContentSecurityPolicy = headers.ContentSecurityPolicy.ToString().Replace(
@@ -283,6 +300,16 @@ public sealed partial class RemoteServer(RemoteAuthority authority, IRemoteProfi
             _logger.LogError("REMOTE request_failed type={ErrorType}", exception.GetType().Name);
             if (!context.Response.HasStarted) await Error(context, 500, "request_failed");
         }
+        finally
+        {
+            try
+            {
+                if (observe && generation == Volatile.Read(ref _generation))
+                    _requests.Record(context.Request.Path.Value, context.RequestAborted.IsCancellationRequested ? 0 : context.Response.StatusCode,
+                        (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
+            catch { /* Diagnostic failure must not change authentication, issuance or a profile transaction's result. */ }
+        }
     }
     private static async Task<T?> ReadJson<T>(HttpContext context) where T : class
     {
@@ -320,10 +347,9 @@ public sealed partial class RemoteServer(RemoteAuthority authority, IRemoteProfi
     }
     private static async Task Asset(HttpContext context, string path)
     {
-        var file = path is "/" or "/pair" ? "index.html" : path[1..];
-        context.Response.ContentType = file.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript; charset=utf-8"
-            : file.EndsWith(".css", StringComparison.Ordinal) ? "text/css; charset=utf-8" : "text/html; charset=utf-8";
-        await using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("DisplayCore.Remote.Web." + file)!;
-        await stream.CopyToAsync(context.Response.Body);
+        var asset = RemoteWebAssets.Get(path);
+        context.Response.ContentType = asset.ContentType;
+        context.Response.ContentLength = asset.Bytes.Length;
+        await context.Response.Body.WriteAsync(asset.Bytes, context.RequestAborted);
     }
 }

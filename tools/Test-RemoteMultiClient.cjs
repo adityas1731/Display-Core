@@ -3,6 +3,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const {chromium}=require('playwright');
 const assets=path.resolve(__dirname,'../src/DisplayCore.Remote/Web');
+const web=require('./RemoteWebFixture.cjs')(assets);
 let current='one',busy=false,outcome='success',outage=false,readError=0,stateDelay=0,applyDelay=900;
 const paired={a:true,b:true};let checks=0;const times={};
 const server=http.createServer(async(req,res)=>{
@@ -32,7 +33,7 @@ const server=http.createServer(async(req,res)=>{
   const file=url.pathname==='/'?'index.html':url.pathname.slice(1);
   if(!['index.html','app.js','app.css','touch-echo.js'].includes(file))return json(404,{});
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');
-  res.end(fs.readFileSync(path.join(assets,file)));
+  res.end(web.get(file));
 });
 (async()=>{
   await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;

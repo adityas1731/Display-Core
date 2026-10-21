@@ -8,27 +8,32 @@ namespace DisplayCore.Remote;
 /// <summary>Desktop-only lifecycle, network selection and device management; not exposed by HTTP routing.</summary>
 public sealed class RemoteControlController(RemoteAuthority authority, IRemoteListener server,
     IRemoteNetworkCatalog networks, ILogger<RemoteControlController>? logger = null,
-    IRemoteDiscovery? discovery = null) : IAsyncDisposable
+    IRemoteDiscovery? discovery = null, TimeProvider? timeProvider = null) : IAsyncDisposable
 {
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+    private readonly RemoteDiscoverySupervisor _discoverySupervisor = new();
     private readonly ILogger _logger = FailureIsolatedLogger.Wrap(logger);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
     private Task? _watch;
     private int _disposed;
+    private int _initialized;
+    private bool _healthRecoveryBlocked;
     private int _configurationPending;
     private RemoteLanInterface? _bound;
     private RemoteLanInterface? _lastAdvertised;
     private DateTimeOffset _nextDiscoveryAttempt;
     public RemoteAuthority Authority => authority;
+    public IReadOnlyList<RemoteRequestObservation> RecentRequests => server.RecentRequests;
     public string? Hostname => discovery is null ? null : authority.Preferences.LocalHostname
         ?? RemoteHostname.For(authority.Preferences.ServerId);
     public string? FallbackAddress => server.Address;
     public bool HostnameAdvertised { get; private set; }
     public string? DiscoveryStatus { get; private set; }
-    public string? Address => server.Running && HostnameAdvertised
-        ? $"http://{Hostname}:{authority.Preferences.Port}" : server.Address;
-    // QR, Copy and Open use one address policy: stable origin when discovery
-    // succeeds, numeric fallback only when eligible HTTP remains available.
+    public string? LocalHostnameAddress => server.Running && HostnameAdvertised
+        ? $"http://{Hostname}:{authority.Preferences.Port}" : null;
+    // Keep the browser host stable across DHCP while discovery is available.
+    public string? Address => LocalHostnameAddress ?? server.Address;
     public string PairingUrl(DesktopPairing pairing) => RemoteHostname.PairingUrl(
         Address ?? throw new RemoteControlException("Remote Control must be listening before pairing."), pairing);
     public string Status { get; private set; } = "Off";
@@ -42,6 +47,8 @@ public sealed class RemoteControlController(RemoteAuthority authority, IRemoteLi
     public event EventHandler? Changed;
     public async Task InitializeAsync()
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (Interlocked.Exchange(ref _initialized, 1) != 0) return;
         try { await authority.LoadAsync(_lifetime.Token); RequestedEnabled = authority.Preferences.Enabled; await ReconcileAsync(_lifetime.Token); }
         catch (Exception exception)
         {
@@ -163,6 +170,13 @@ public sealed class RemoteControlController(RemoteAuthority authority, IRemoteLi
             }
             else if (discovery is not null)
             {
+                if ((HostnameAdvertised || _healthRecoveryBlocked) && _discoverySupervisor.NetworkChanged(discovery.NetworkGeneration))
+                {
+                    _healthRecoveryBlocked = false;
+                    _logger.LogInformation("REMOTE mdns_recover reason=NetworkGeneration");
+                    await AnnounceAsync(candidate, authority.Preferences.Port, ct);
+                    return;
+                }
                 if (HostnameAdvertised && discovery.Failure is { } failure)
                 {
                     HostnameAdvertised = false;
@@ -182,10 +196,25 @@ public sealed class RemoteControlController(RemoteAuthority authority, IRemoteLi
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                     catch (Exception exception) { _logger.LogWarning("REMOTE mdns_failed type={ErrorType}", exception.GetType().Name); }
-                    _nextDiscoveryAttempt = DateTimeOffset.UtcNow.AddSeconds(5);
+                    _nextDiscoveryAttempt = _time.GetUtcNow().AddSeconds(5);
                 }
-                if (!HostnameAdvertised && DateTimeOffset.UtcNow >= _nextDiscoveryAttempt)
+                if (!HostnameAdvertised && !_healthRecoveryBlocked && _time.GetUtcNow() >= _nextDiscoveryAttempt)
                     await AnnounceAsync(candidate, authority.Preferences.Port, ct);
+                else if (HostnameAdvertised && _discoverySupervisor.CheckDue(_time.GetUtcNow()))
+                {
+                    RemoteDiscoveryHealth health;
+                    try { health = await discovery.CheckHealthAsync(ct); }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch { health = RemoteDiscoveryHealth.Unknown; }
+                    if (_discoverySupervisor.Observe(health, _time.GetUtcNow()))
+                    {
+                        _logger.LogWarning("REMOTE mdns_recover reason=RepeatedLocalProbeTimeout");
+                        await AnnounceAsync(candidate, authority.Preferences.Port, ct);
+                        _healthRecoveryBlocked = !HostnameAdvertised;
+                    }
+                    else if (health is RemoteDiscoveryHealth.NoResponse or RemoteDiscoveryHealth.OtherResponderPresent)
+                        _logger.LogWarning("REMOTE mdns_health result={Result}", health);
+                }
             }
         }
         finally { _gate.Release(); }
@@ -194,6 +223,7 @@ public sealed class RemoteControlController(RemoteAuthority authority, IRemoteLi
     {
         try
         {
+            _healthRecoveryBlocked = false; _discoverySupervisor.Reset();
             Failure = null; Status = "Starting Remote Control…"; Changed?.Invoke(this, EventArgs.Empty);
             _logger.LogInformation("REMOTE network_selected interface={Interface} id={InterfaceId} address={Address} port={Port}",
                 candidate.Name, candidate.Id, candidate.Address, port);
@@ -213,7 +243,7 @@ public sealed class RemoteControlController(RemoteAuthority authority, IRemoteLi
     private async Task AnnounceAsync(RemoteLanInterface candidate, int port, CancellationToken ct)
     {
         HostnameAdvertised = false;
-        _nextDiscoveryAttempt = DateTimeOffset.UtcNow.AddSeconds(30);
+        _nextDiscoveryAttempt = _time.GetUtcNow().AddSeconds(30);
         try
         {
             if (authority.Preferences.LocalHostname is null)
@@ -222,9 +252,11 @@ public sealed class RemoteControlController(RemoteAuthority authority, IRemoteLi
             {
                 var hostname = Hostname!;
                 server.ConfigureHostname(hostname);
+                var generation = discovery!.NetworkGeneration;
                 var result = await discovery!.AnnounceAsync(candidate, hostname, port, ct);
                 if (result.Outcome == RemoteDiscoveryOutcome.Announced)
                 {
+                    _discoverySupervisor.Published(generation, _time.GetUtcNow());
                     HostnameAdvertised = true;
                     DiscoveryStatus = "Local hostname advertised on the selected private network.";
                     _logger.LogInformation("REMOTE mdns_hostname hostname={Hostname}", hostname);
@@ -313,6 +345,7 @@ public sealed class RemoteControlController(RemoteAuthority authority, IRemoteLi
         _lifetime.Cancel();
         if (_watch is not null) await _watch;
         await StopListenerAsync();
+        if (discovery is IAsyncDisposable disposableDiscovery) await disposableDiscovery.DisposeAsync();
         if (server is IAsyncDisposable disposable) await disposable.DisposeAsync();
         _lifetime.Dispose();
     }

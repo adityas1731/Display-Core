@@ -877,7 +877,7 @@ public sealed partial class RemoteControlTests
             return await Send("/api/v1/pair/claim","POST",body:JsonSerializer.Serialize(new {receipt=json.RootElement.GetProperty("receipt").GetString()}),origin:origin,host:host);
         }
         public async Task<(int Code,string Body,IHeaderDictionary Headers)> Send(string path,string method="GET",string? cookie=null,string? csrf=null,
-            string? body=null,string? origin="http://192.168.50.10:48721",string peer="192.168.50.20",string host="192.168.50.10:48721",string contentType="application/json",string scheme="http")
+            string? body=null,string? origin="http://192.168.50.10:48721",string peer="192.168.50.20",string host="192.168.50.10:48721",string contentType="application/json",string scheme="http",string? userAgent=null)
         {
             var context=new DefaultHttpContext();using var services=new ServiceCollection().AddLogging().AddOptions().BuildServiceProvider();context.RequestServices=services;
             context.Request.Method=method;context.Request.Path=path;context.Request.Scheme=scheme;context.Request.Host=new HostString(host);
@@ -885,6 +885,7 @@ public sealed partial class RemoteControlTests
             if(origin is not null)context.Request.Headers.Origin=origin;
             if(cookie is not null)context.Request.Headers.Cookie=RemoteServer.CookieName+"="+cookie;
             if(csrf is not null)context.Request.Headers["X-DisplayCore-CSRF"]=csrf;
+            if(userAgent is not null)context.Request.Headers.UserAgent=userAgent;
             if(body is not null){context.Request.ContentType=contentType;context.Request.Body=new MemoryStream(Encoding.UTF8.GetBytes(body));}
             await Server.HandleAsync(context);context.Response.Body.Position=0;var text=await new StreamReader(context.Response.Body).ReadToEndAsync();
             return(context.Response.StatusCode,text,context.Response.Headers);
